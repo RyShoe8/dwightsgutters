@@ -10,7 +10,7 @@ import { addOnMinutes, defaultSecondDate, isPlan, minutesFor, money, priceFor, p
 // within business hours, including times online customers can't book (see adminSchedule).
 export default function AddBooking({ onSave, onCancel }) {
   const [requestId] = useState(() => crypto.randomUUID());
-  const [catalog, setCatalog] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [catalog, setCatalog] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(''); // '', 'add' or 'test'
   const [serviceId, setServiceId] = useState(''), [stories, setStories] = useState(storyOptions[0]), [addOnIds, setAddOnIds] = useState([]), [contact, setContact] = useState('Email'), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [zip, setZip] = useState('');
   const [date, setDate] = useState(''), [slot, setSlot] = useState(''), [date2, setDate2] = useState(''), [date2Chosen, setDate2Chosen] = useState(false), [slot2, setSlot2] = useState('');
   useEffect(() => { fetch('/api/catalog/').then(async response => { const data = await response.json(); if (!response.ok) throw Error(data.error); setCatalog(data); setServiceId(data.services[0]?._id || ''); }).catch(e => setError(e.message)); }, []);
@@ -32,12 +32,14 @@ export default function AddBooking({ onSave, onCancel }) {
   async function submit(event) {
     event.preventDefault();
     if (!email.trim() && !phone.trim()) { setError('Enter an email address or a phone number.'); return; }
-    setBusy(true); setError('');
-    try { await onSave({ ...Object.fromEntries(new FormData(event.currentTarget)), requestId, serviceId, stories, addOnIds: chosen.map(a => a._id), startsAt: slot, ...(plan ? { secondStartsAt: slot2 } : {}), expectedPriceCents: firstPrice + secondPrice }); }
-    catch (e) { setError(e.message); setBusy(false); }
+    // The Test button books the same appointment at $0, so its invoice is $0 and is marked paid when sent.
+    const test = event.nativeEvent.submitter?.value === 'test';
+    setBusy(test ? 'test' : 'add'); setError('');
+    try { await onSave({ ...Object.fromEntries(new FormData(event.currentTarget)), requestId, serviceId, stories, addOnIds: chosen.map(a => a._id), startsAt: slot, ...(plan ? { secondStartsAt: slot2 } : {}), expectedPriceCents: test ? 0 : firstPrice + secondPrice, ...(test ? { test: true } : {}) }); }
+    catch (e) { setError(e.message); setBusy(''); }
   }
   return <section className="add-booking" aria-label="Add a booking"><h3>Add a booking</h3><p className="fine">Any open time within business hours is available here, including short-notice times customers can’t book online. The booking is confirmed right away, and the customer gets the usual confirmation.</p>
-    {!catalog ? <p role="status">{error || 'Loading services…'}</p> : <form onSubmit={submit}><fieldset disabled={busy}>
+    {!catalog ? <p role="status">{error || 'Loading services…'}</p> : <form onSubmit={submit}><fieldset disabled={Boolean(busy)}>
       <label>Service<BrandedSelect value={serviceId} onChange={e => chooseService(e.target.value)} required>{catalog.services.map(s => <option key={s._id} value={s._id}>{s.name} — {priceLabel(s, stories)}</option>)}</BrandedSelect></label>
       <label>Home height<BrandedSelect value={stories} onChange={e => setStories(e.target.value)} required>{storyOptions.map(o => <option key={o}>{o}</option>)}</BrandedSelect></label>
       {addOns.map(a => <label className="checkbox" key={a._id}><input type="checkbox" checked={addOnIds.includes(a._id)} onChange={e => setAddOnIds(ids => e.target.checked ? [...ids, a._id] : ids.filter(id => id !== a._id))}/><span>Add {a.name.toLowerCase()} — {priceLabel(a)}{plan ? ' (first cleaning)' : ''}</span></label>)}
@@ -54,7 +56,8 @@ export default function AddBooking({ onSave, onCancel }) {
       {outsideArea && <p className="fine" role="status">ZIP {zip} is outside the online service area. You can still add this booking.</p>}
       <label>Notes<textarea name="notes" rows={3} maxLength={2000} placeholder="Access, visible overflow, or specific concerns"/></label>
       {error && <p className="notice error" role="alert">{error}</p>}
-      <div className="form-actions"><button className="small-button" disabled={busy || !slot || (plan && !slot2)}>{busy ? 'Adding…' : plan ? 'Add both cleanings' : 'Add booking'}</button><button type="button" className="text-link" onClick={onCancel}>Cancel</button></div>
+      <div className="form-actions"><button className="small-button" value="add" disabled={Boolean(busy) || !slot || (plan && !slot2)}>{busy === 'add' ? 'Adding…' : plan ? 'Add both cleanings' : 'Add booking'}</button><button className="small-button test-button" value="test" disabled={Boolean(busy) || !slot || (plan && !slot2)} title="Books this time at $0 to try the full flow. Its $0 invoice can be sent any time and is marked paid automatically.">{busy === 'test' ? 'Adding test…' : 'Test'}</button><button type="button" className="text-link" onClick={onCancel}>Cancel</button></div>
+      <p className="fine">Test books this time at $0 and sends the customer the usual confirmation. You can complete it any time; the $0 invoice is marked paid as soon as it’s sent. Test bookings can be deleted afterward.</p>
     </fieldset></form>}
   </section>;
 }

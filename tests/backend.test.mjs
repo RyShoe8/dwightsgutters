@@ -63,7 +63,7 @@ test('concurrent bookings reserve exactly one slot, one customer and two confirm
   const remaining = await availableSlots('gutter-cleaning', date); assert.ok(remaining.every(s => new Date(s.startsAt) >= new Date(slot.occupiedUntil)));
 });
 test('retry is idempotent, conflicting reuse rejected, and price cannot be forged', async () => {
-  assert.equal((await createBooking(winningPayload)).reference, booked.reference);
+  assert.equal((await createBooking(winningPayload)).id, booked.id);
   await assert.rejects(createBooking({ ...winningPayload, name: 'Changed' }), /already been used/);
   assert.equal(await db.collection('bookings').countDocuments(), 1);
   const [slot] = await availableSlots('gutter-cleaning', date);
@@ -73,9 +73,9 @@ test('retry is idempotent, conflicting reuse rejected, and price cannot be forge
 });
 test('service price changes preserve booking snapshot and cancellation releases slot atomically', async () => {
   await saveService('gutter-cleaning', { name: 'Gutter cleaning', priceCents: 17500, durationMinutes: 120, active: true }, actor);
-  assert.equal((await db.collection('bookings').findOne({ _id: booked.reference })).service.priceCents, 15000);
-  await assert.rejects(updateBooking(booked.reference, 'completed', actor), /future/);
-  await updateBooking(booked.reference, 'cancelled', actor); await updateBooking(booked.reference, 'cancelled', actor);
+  assert.equal((await db.collection('bookings').findOne({ _id: booked.id })).service.priceCents, 15000);
+  await assert.rejects(updateBooking(booked.id, 'completed', actor), /future/);
+  await updateBooking(booked.id, 'cancelled', actor); await updateBooking(booked.id, 'cancelled', actor);
   assert.ok((await availableSlots('gutter-cleaning', date)).some(s => s.startsAt === winningPayload.startsAt));
   assert.equal(await db.collection('outbox').countDocuments({ kind: 'booking' }), 4);
 });
@@ -124,7 +124,7 @@ test('coverage disables new bookings, preserves history and survives reseeding',
   await assert.rejects(createBooking(payload(slot.startsAt, { expectedPriceCents: 17500 })), /not available in this ZIP/);
   assert.equal(await db.collection('bookings').countDocuments(), before);
   assert.equal(await db.collection('customers').countDocuments(), customers);
-  assert.equal((await createBooking(winningPayload)).reference, booked.reference);
+  assert.equal((await createBooking(winningPayload)).id, booked.id);
   await assert.rejects(saveCoverage({ revision: initial.revision, enabledZips: initial.enabledZips }, actor), /another admin/);
   await assert.rejects(saveCoverage({ revision: initial.revision + 1, enabledZips: ['99999'] }, actor), /valid ZIP/);
   await saveCoverage({ revision: initial.revision + 1, enabledZips: initial.enabledZips }, actor);
