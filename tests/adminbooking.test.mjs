@@ -82,3 +82,65 @@ test('owners and staff can add bookings', () => {
     assert.doesNotThrow(() => access.authorizeRoute(role, 'admin/booking-slots', 'GET'));
   }
 });
+
+test('a test booking is free, can be completed early, and its $0 invoice is marked paid', async () => {
+  const slot = await openSlot(5);
+  const input = details(slot.startsAt, { test: true, email: 'tester@example.com', notes: '' });
+  const result = await bookings.createBooking(input, 'owner@example.com');
+  assert.equal(result.test, true);
+  assert.match(result.reference, /^Dwight-\d{1,5}$/);
+  const saved = await db.collection('bookings').findOne({ _id: input.requestId });
+  assert.equal(saved.test, true);
+  assert.equal(saved.service.priceCents, 0);
+  const confirmation = await db.collection('outbox').findOne({ _id: `${input.requestId}-confirmation-customer` });
+  assert.ok(confirmation.text.includes(`Booking reference: ${result.reference}`));
+  assert.ok(confirmation.text.includes('Quoted price: $0.00'));
+  // The appointment is days away, but a $0 invoice can be sent now. No payment options are needed.
+  const done = await bookings.updateBooking(input.requestId, 'completed', 'owner@example.com', { totalCents: 0 });
+  assert.equal(done.invoice.totalCents, 0);
+  assert.deepEqual(done.invoice.payments, []);
+  assert.equal(done.payment.method, 'No charge');
+  const closed = await db.collection('bookings').findOne({ _id: input.requestId });
+  assert.equal(closed.status, 'completed');
+  assert.equal(closed.payment.amountCents, 0);
+  const invoice = await db.collection('outbox').findOne({ _id: `${input.requestId}-invoice-customer` });
+  assert.ok(invoice.text.includes('Nothing is due'));
+  assert.ok(await db.collection('outbox').findOne({ _id: `${input.requestId}-review-request` }));
+  // Test bookings can be cleaned up even though they have an invoice.
+  assert.deepEqual((await bookings.deleteBooking(input.requestId, 'owner@example.com')).deleted, [input.requestId]);
+});
+
+test('a booking with a price still cannot be completed before its appointment', async () => {
+  const slot = await openSlot(6);
+  const input = details(slot.startsAt, { expectedPriceCents: await price(), notes: '' });
+  await bookings.createBooking(input, 'owner@example.com');
+  await assert.rejects(bookings.updateBooking(input.requestId, 'completed', 'owner@example.com', { totalCents: 15000 }), /future/);
+});
+
+test('booking references are short, unique Dwight-N values', async () => {
+  const refs = await db.collection('bookings').distinct('reference');
+  assert.ok(refs.length >= 2);
+  for (const ref of refs) { const n = Number(ref.replace('Dwight-', '')); assert.ok(ref.startsWith('Dwight-') && n >= 1 && n <= 10000); }
+  const rows = await db.collection('bookings').find({ reference: { $exists: true } }).toArray();
+  const byPlan = new Map(rows.map(b => [b.planId || b._id, b.reference]));
+  assert.equal(new Set(byPlan.values()).size, byPlan.size);
+});
+
+test('bookings record who handles them, and that name goes on the email and text', async () => {
+  await db.collection('admins').updateOne({ _id: 'mike@example.com' }, { $set: { name: 'Mike', role: 'staff', enabled: true } }, { upsert: true });
+  const slot = await openSlot(7);
+  const input = details(slot.startsAt, { expectedPriceCents: await price(), notes: '', name: 'Jo Smith', handlerEmail: 'mike@example.com' });
+  await bookings.createBooking(input, 'owner@example.com');
+  const saved = await db.collection('bookings').findOne({ _id: input.requestId });
+  assert.deepEqual(saved.handler, { email: 'mike@example.com', name: 'Mike' });
+  const mail = await db.collection('outbox').findOne({ _id: `${input.requestId}-confirmation-customer` });
+  assert.ok(mail.subject.includes('Jo'));
+  assert.ok(mail.text.includes('Hi Jo!'));
+  assert.ok(mail.text.includes('Your gutter pro: Mike'));
+  const { confirmationText } = await import('../lib/messages.mjs');
+  assert.ok(confirmationText(saved, 'https://example.test').includes('This is Mike with Dwight’s Gutters'));
+  await assert.rejects(bookings.assignHandler(input.requestId, 'nobody@example.com', 'owner@example.com'), /active team member/);
+  await db.collection('admins').updateOne({ _id: 'sam@example.com' }, { $set: { name: 'Sam', role: 'staff', enabled: true } }, { upsert: true });
+  assert.equal((await bookings.assignHandler(input.requestId, 'sam@example.com', 'owner@example.com')).handler.name, 'Sam');
+  assert.equal((await db.collection('bookings').findOne({ _id: input.requestId })).handler.name, 'Sam');
+});
