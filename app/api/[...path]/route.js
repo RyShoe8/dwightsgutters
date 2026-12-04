@@ -21,11 +21,13 @@ import { DateTime } from 'luxon';
 import { ZodError } from 'zod';
 import { database, ensureInitialized } from '../../../lib/db.mjs';
 import { assertOrigin, requireAdmin, requestLogin, redeemToken, redeemCode, cookieName, sessionOptions, hash, limit, safeEqual } from '../../../lib/auth.mjs';
-import { availableSlots, availableDates, createBooking, saveService, saveSchedule, saveCoverage, updateBooking, saveCustomer, recordPayment, handleStripeEvent, confirmBooking } from '../../../lib/bookings.mjs';
+import { availableSlots, availableDates, createBooking, saveService, saveSchedule, saveCoverage, updateBooking, saveCustomer, recordPayment, handleStripeEvent, confirmBooking, assignHandler } from '../../../lib/bookings.mjs';
 import { enabledCoverage } from '../../../lib/coverage-data.mjs';
 import { emailReady, flushOutbox } from '../../../lib/email.mjs';
 import { fail } from '../../../lib/validation.mjs';
 import { ZONE } from '../../../lib/schedule.mjs';
+// Who a booking can be handed to: enabled team members' names, for the Handled by menus.
+const activeTeam = async () => (await listTeam()).filter(m => m.enabled).map(m => ({ email: m._id, name: m.name }));
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -119,10 +121,10 @@ async function handler(request, context) {
       const booking = await createBooking(data);
       // Booking is committed. A mail/database retry failure must not turn success into
       // an error that invites a customer to reserve a second appointment.
-      try { await flushOutbox({ ids: [`${booking.reference}-confirmation-customer`, `${booking.reference}-confirmation-admin`], limit: 2 }); }
+      try { await flushOutbox({ ids: [`${booking.id}-confirmation-customer`, `${booking.id}-confirmation-admin`], limit: 2 }); }
       catch { console.error('Confirmation processing deferred to outbox retry.'); }
       let mail;
-      try { const { db } = await database(); mail = await db.collection('outbox').findOne({ _id: `${booking.reference}-confirmation-customer` }, { projection: { status: 1 } }); } catch {}
+      try { const { db } = await database(); mail = await db.collection('outbox').findOne({ _id: `${booking.id}-confirmation-customer` }, { projection: { status: 1 } }); } catch {}
       return json({ ...booking, emailStatus: booking.status === 'confirmed' && booking.delivery === 'email' ? mail?.status || 'queued' : null }, 201);
     }
     if (route === 'auth/request' && method === 'POST') { await requestLogin((await body(request)).email); return json({ message: 'If this email has admin access, a sign-in link and code will arrive shortly.' }); }
@@ -170,8 +172,8 @@ async function handler(request, context) {
       if(!await db.collection('admins').findOne({_id:target}))fail(404,'Team member not found.');
       return method==='GET' ? json({schedule:await personalSchedule(target)}) : json(await personalSchedule(target,await body(request)));
     }
-    if (route === 'admin/config' && method === 'GET' && access.role!=='owner') return json({actor,role:access.role,services:[],schedule:null,coverage:null,payments:await getPayments(db),emailReady:emailReady(),stripeReady:stripeReady()});
-    if (route === 'admin/config' && method === 'GET') return json({ actor, role:access.role, staff: await getStaff(db), payments: await getPayments(db), services: await db.collection('services').find().toArray(), schedule: await db.collection('settings').findOne({ _id: 'schedule' }), coverage: await db.collection('settings').findOne({ _id: 'coverage' }), emailReady: emailReady(), stripeReady: stripeReady() });
+    if (route === 'admin/config' && method === 'GET' && access.role!=='owner') return json({actor,role:access.role,team:await activeTeam(),services:[],schedule:null,coverage:null,payments:await getPayments(db),emailReady:emailReady(),stripeReady:stripeReady()});
+    if (route === 'admin/config' && method === 'GET') return json({ actor, role:access.role, team: await activeTeam(), staff: await getStaff(db), payments: await getPayments(db), services: await db.collection('services').find().toArray(), schedule: await db.collection('settings').findOne({ _id: 'schedule' }), coverage: await db.collection('settings').findOne({ _id: 'coverage' }), emailReady: emailReady(), stripeReady: stripeReady() });
     if (route === 'admin/payments' && method === 'GET') return json(await getPayments(db));
     if (route === 'admin/payments' && method === 'PUT') return json(await savePayments(await body(request), actor));
     if (route === 'admin/staff' && method === 'PUT') return json(await saveStaff(await body(request), actor));
@@ -198,15 +200,17 @@ async function handler(request, context) {
     if (route === 'admin/booking-slots' && method === 'GET') return json({ slots: await availableSlots(url.searchParams.get('service'), url.searchParams.get('date'), addOnIds, { visit, stories: url.searchParams.get('stories'), admin: true }) });
     if (route === 'admin/bookings' && method === 'POST') {
       const booking = await createBooking(await body(request), actor);
-      try { await flushOutbox({ ids: [`${booking.reference}-confirmation-customer`, `${booking.reference}-confirmation-admin`], limit: 2 }); }
+      try { await flushOutbox({ ids: [`${booking.id}-confirmation-customer`, `${booking.id}-confirmation-admin`], limit: 2 }); }
       catch { console.error('Confirmation processing deferred to outbox retry.'); }
-      return json({ ...booking, ...(booking.status!=='completed' && booking.delivery === 'text' ? { textMessage: await bookingText(booking.reference, 'confirmation') } : {}) }, 201);
+      return json({ ...booking, ...(booking.status!=='completed' && booking.delivery === 'text' ? { textMessage: await bookingText(booking.id, 'confirmation') } : {}) }, 201);
+
     }
     if (path[1] === 'bookings' && path.length === 3 && method === 'DELETE') return json(await deleteBooking(path[2],actor));
     if (path[1] === 'customers' && path.length === 3 && method === 'PUT') { const data = await body(request); delete data.create; await saveCustomer(path[2], data, actor); return json({ ok: true }); }
     if (path[1] === 'services' && path.length === 3 && method === 'PUT') { await saveService(path[2], await body(request), actor); refreshMarketing(); return json({ ok: true }); }
     if (route === 'admin/schedule' && method === 'PUT') { await saveSchedule(await body(request), actor); return json({ ok: true }); }
     if (path[1] === 'bookings' && path[3] === 'payment' && path.length === 4 && method === 'POST') { const result = await recordPayment(path[2], (await body(request)).method ?? null, actor); if (result.payment) try { await flushOutbox({ ids: [`${path[2]}-review-request`], limit: 3 }); } catch { console.error('Email processing deferred to outbox retry.'); } return json(result); }
+    if (path[1] === 'bookings' && path[3] === 'handler' && path.length === 4 && method === 'PATCH') return json(await assignHandler(path[2], (await body(request)).email, actor));
     if (path[1] === 'bookings' && path[3] === 'confirm' && path.length === 4 && method === 'POST') {
       const result = await confirmBooking(path[2], actor);
       if (result.delivery === 'email') try { await flushOutbox({ ids: [`${result.bookingId}-confirmation-customer`], limit: 3 }); } catch { console.error('Email processing deferred to outbox retry.'); }
@@ -241,8 +245,8 @@ async function handler(request, context) {
     if (path[1] === 'bookings' && path.length === 3 && method === 'PATCH') {
       const data = await body(request);
       const result = await updateBooking(path[2], data.status, actor, data);
-      const ids = data.status === 'completed' ? [`${path[2]}-invoice-customer`] : [`${path[2]}-cancellation-customer`, `${path[2]}-cancellation-admin`];
-      try { await flushOutbox({ ids, limit: 2 }); } catch { console.error('Booking email processing deferred to outbox retry.'); }
+      const ids = data.status === 'completed' ? [`${path[2]}-invoice-customer`, ...(result.payment ? [`${path[2]}-review-request`] : [])] : [`${path[2]}-cancellation-customer`, `${path[2]}-cancellation-admin`];
+      try { await flushOutbox({ ids, limit: 3 }); } catch { console.error('Booking email processing deferred to outbox retry.'); }
       return json({ ok: true, ...result, ...(data.status === 'completed' && result.delivery === 'text' ? { textMessage: await bookingText(path[2], 'invoice') } : {}) });
     }
     if (route === 'admin/email' && method === 'GET') return json({ items: await db.collection('outbox').find({ kind: { $in: ['booking', 'invoice', 'reminder', 'followup', 'review', 'reply', 'notification'] } }, { projection: { html: 0, text: 0 } }).sort({ createdAt: -1 }).limit(50).toArray() });

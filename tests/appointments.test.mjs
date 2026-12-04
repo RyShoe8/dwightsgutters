@@ -30,14 +30,14 @@ after(async()=>{if(db)await db.dropDatabase();if(globalThis.dwightMongo)await(aw
 async function book(days){
  const [slot]=await availableSlots('gutter-cleaning',date(days));const service=await db.collection('services').findOne({_id:'gutter-cleaning'});
  const input={requestId:randomUUID(),serviceId:'gutter-cleaning',startsAt:slot.startsAt,expectedPriceCents:service.priceCents,name:'Test Customer',email:`test-${randomUUID()}@example.com`,phone:'',contact:'Email',address:'123 Test Ln',city:'Austin',zip:'78701',stories:'One story',guards:'No',notes:'',consent:true};
- const receipt=await createBooking(input);const mail=await db.collection('outbox').findOne({_id:`${receipt.reference}-confirmation-customer`});const token=mail.text.match(/#token=([a-f0-9]{64})/)[1];
+ const receipt=await createBooking(input);const mail=await db.collection('outbox').findOne({_id:`${receipt.id}-confirmation-customer`});const token=mail.text.match(/#token=([a-f0-9]{64})/)[1];
  return {receipt,mail,token,input};
 }
 test('confirmation includes service, starting price, Austin time, private change link and contact details',async()=>{
  const b=await book(3);
  for(const value of ['Gutter cleaning','$150.00','Appointment:','48 hours','/contact/','737-425-1697'])assert.ok(b.mail.text.includes(value),value);
  assert.ok(b.mail.html.includes('/book/change/#token='));assert.ok(b.mail.html.includes('Contact Dwight'));
- const stored=await db.collection('bookings').findOne({_id:b.receipt.reference});assert.equal(stored.rescheduleTokenHash,hash(b.token));assert.ok(!JSON.stringify(stored).includes(b.token));
+ const stored=await db.collection('bookings').findOne({_id:b.receipt.id});assert.equal(stored.rescheduleTokenHash,hash(b.token));assert.ok(!JSON.stringify(stored).includes(b.token));
  await createBooking(b.input);assert.equal(await db.collection('outbox').countDocuments({_id:b.mail._id}),1);
 });
 test('48-hour boundary is enforced using elapsed time, and closed bookings cannot change',()=>{
@@ -52,11 +52,11 @@ test('rescheduling preserves price, releases the old time, queues updates once a
  const target=details.slots[0];const input={token:b.token,startsAt:target.startsAt,expectedStartsAt:b.receipt.startsAt.toISOString()};
  const result=await changeAppointment(input);assert.equal(result.ids.length,2);
  assert.deepEqual((await changeAppointment(input)).ids,[]);
- const updated=await db.collection('bookings').findOne({_id:b.receipt.reference});assert.equal(updated.service.priceCents,15000);assert.equal(updated.service.durationMinutes,120);assert.equal(updated.startsAt.toISOString(),new Date(target.startsAt).toISOString());
+ const updated=await db.collection('bookings').findOne({_id:b.receipt.id});assert.equal(updated.service.priceCents,15000);assert.equal(updated.service.durationMinutes,120);assert.equal(updated.startsAt.toISOString(),new Date(target.startsAt).toISOString());
  assert.ok((await availableSlots('gutter-cleaning',date(4))).some(s=>new Date(s.startsAt).getTime()===new Date(b.receipt.startsAt).getTime()));
  await assert.rejects(changeAppointment({...input,startsAt:details.slots[1].startsAt}),/has changed/);
  await assert.rejects(changeAppointment({...input,startsAt:DateTime.now().plus({hours:24}).toUTC().toISO(),expectedStartsAt:updated.startsAt.toISOString()}),/no longer available/);
- await db.collection('bookings').updateOne({_id:b.receipt.reference},{$set:{startsAt:new Date(Date.now()+47*3600000),endsAt:new Date(Date.now()+49*3600000),occupiedUntil:new Date(Date.now()+49.5*3600000)}});
+ await db.collection('bookings').updateOne({_id:b.receipt.id},{$set:{startsAt:new Date(Date.now()+47*3600000),endsAt:new Date(Date.now()+49*3600000),occupiedUntil:new Date(Date.now()+49.5*3600000)}});
  await assert.rejects(getChangeDetails(b.token),/48 hours/);
 });
 test('competing reschedules and a new booking reserve one target atomically',async()=>{
@@ -66,29 +66,29 @@ test('competing reschedules and a new booking reserve one target atomically',asy
  assert.equal(await db.collection('bookings').countDocuments({startsAt:new Date(startsAt),status:'confirmed'}),1);
 });
 test('completion requires configured payment options and saves one immutable final invoice',async()=>{
- const b=await book(12);const before=await db.collection('bookings').findOne({_id:b.receipt.reference});
- await assert.rejects(updateBooking(b.receipt.reference,'completed',actor,{totalCents:17500}),/future/);
- await db.collection('bookings').updateOne({_id:b.receipt.reference},{$set:{startsAt:new Date(Date.now()-4*3600000),endsAt:new Date(Date.now()+3600000),occupiedUntil:new Date(Date.now()+5400000)}});
- await assert.rejects(updateBooking(b.receipt.reference,'completed',actor,{totalCents:17500}),/payment options/);
- assert.equal((await db.collection('bookings').findOne({_id:b.receipt.reference})).status,'confirmed');
+ const b=await book(12);const before=await db.collection('bookings').findOne({_id:b.receipt.id});
+ await assert.rejects(updateBooking(b.receipt.id,'completed',actor,{totalCents:17500}),/future/);
+ await db.collection('bookings').updateOne({_id:b.receipt.id},{$set:{startsAt:new Date(Date.now()-4*3600000),endsAt:new Date(Date.now()+3600000),occupiedUntil:new Date(Date.now()+5400000)}});
+ await assert.rejects(updateBooking(b.receipt.id,'completed',actor,{totalCents:17500}),/payment options/);
+ assert.equal((await db.collection('bookings').findOne({_id:b.receipt.id})).status,'confirmed');
  const others=[{type:'Card / digital wallet',url:'https://payments.example.test/pay',instructions:'Card, Apple Pay and Google Pay if supported by the provider.'},{type:'Zelle',url:'',instructions:'Use the email on your invoice.'},{type:'Bank transfer',url:'',instructions:'Contact Dwight for transfer details.'}];
  const payments=[...others,{type:'Venmo'},{type:'PayPal'},{type:'Cash or check'}];
  await saveStaff({name:'Dwight',phone:'5125550199'},actor);
  await savePayments({...defaultPaymentSettings,venmo:{...defaultPaymentSettings.venmo,enabled:true,username:'@Dwights-Gutters',instructions:'Venmo link'},paypal:{...defaultPaymentSettings.paypal,enabled:true,username:'DwightsGutters'},cashCheck:{...defaultPaymentSettings.cashCheck,enabled:true},otherMethods:others.map(p=>({...defaultFees[p.type],...p}))},actor);
- await assert.rejects(updateBooking(b.receipt.reference,'completed',actor,{totalCents:-1}),/final invoice total/);
- const results=await Promise.all([updateBooking(b.receipt.reference,'completed',actor,{totalCents:17500}),updateBooking(b.receipt.reference,'completed',actor,{totalCents:17500})]);
+ await assert.rejects(updateBooking(b.receipt.id,'completed',actor,{totalCents:-1}),/final invoice total/);
+ const results=await Promise.all([updateBooking(b.receipt.id,'completed',actor,{totalCents:17500}),updateBooking(b.receipt.id,'completed',actor,{totalCents:17500})]);
  assert.equal(results[0].invoice.number,results[1].invoice.number);
- assert.equal(await db.collection('outbox').countDocuments({_id:`${b.receipt.reference}-invoice-customer`}),1);
- const stored=await db.collection('bookings').findOne({_id:b.receipt.reference});assert.equal(stored.invoice.totalCents,17500);
+ assert.equal(await db.collection('outbox').countDocuments({_id:`${b.receipt.id}-invoice-customer`}),1);
+ const stored=await db.collection('bookings').findOne({_id:b.receipt.id});assert.equal(stored.invoice.totalCents,17500);
  assert.deepEqual(stored.invoice.payments.map(p=>p.type),['Cash or check','Zelle','Bank transfer','Venmo','Card / digital wallet','PayPal']);
  const venmo=new URL(stored.invoice.payments.find(p=>p.type==='Venmo').url);assert.equal(venmo.searchParams.get('amount'),'175.00');assert.equal(venmo.searchParams.get('recipients'),'Dwights-Gutters');assert.equal(venmo.searchParams.get('note'),`Invoice ${stored.invoice.number}`);assert.equal(stored.service.priceCents,before.service.priceCents);
  assert.equal(stored.invoice.payments.find(p=>p.type==='PayPal').url,'https://paypal.me/DwightsGutters/175.00');
  await saveStaff({name:'Dwight',phone:'5125550123'},actor);
  await savePayments({...await getPayments(),venmo:{...defaultPaymentSettings.venmo,enabled:false},otherMethods:[]},actor);
- const again=await updateBooking(b.receipt.reference,'completed',actor,{totalCents:20000});assert.equal(again.invoice.totalCents,17500);assert.equal(again.invoice.phone,'512-555-0199');
- const [sent]=await flushOutbox({ids:[`${b.receipt.reference}-invoice-customer`],limit:1});assert.equal(sent.status,'captured');
- const captured=JSON.parse(await readFile(`.local/mail/${b.receipt.reference}-invoice-customer.json`,'utf8'));
- assert.ok(captured.text.includes('$175.00'));const capturedHtml=await readFile(`.local/mail/${b.receipt.reference}-invoice-customer.html`,'utf8');assert.ok(capturedHtml.includes('Pay $175.00 with Venmo'));assert.ok(capturedHtml.includes('enter $175.00'));assert.ok(captured.text.includes('/contact/'));assert.ok(captured.text.includes('512-555-0199'));for(const p of payments)assert.ok(captured.text.includes(p.type));
+ const again=await updateBooking(b.receipt.id,'completed',actor,{totalCents:20000});assert.equal(again.invoice.totalCents,17500);assert.equal(again.invoice.phone,'512-555-0199');
+ const [sent]=await flushOutbox({ids:[`${b.receipt.id}-invoice-customer`],limit:1});assert.equal(sent.status,'captured');
+ const captured=JSON.parse(await readFile(`.local/mail/${b.receipt.id}-invoice-customer.json`,'utf8'));
+ assert.ok(captured.text.includes('$175.00'));const capturedHtml=await readFile(`.local/mail/${b.receipt.id}-invoice-customer.html`,'utf8');assert.ok(capturedHtml.includes('Pay $175.00 with Venmo'));assert.ok(capturedHtml.includes('enter $175.00'));assert.ok(captured.text.includes('/contact/'));assert.ok(captured.text.includes('512-555-0199'));for(const p of payments)assert.ok(captured.text.includes(p.type));
  const escaped=invoiceEmail({...stored,name:'<script>bad</script>'});assert.ok(escaped.html.includes('&lt;script&gt;'));assert.ok(!escaped.html.includes('<script>'));
  await seed();assert.equal((await getStaff()).phone,'512-555-0123');
 });
@@ -146,7 +146,7 @@ test('downspout add-on joins a cleaning with its price and time, and is refused 
  const input={requestId:randomUUID(),serviceId:'gutter-cleaning',addOnIds:['downspout-concern'],startsAt:slot.startsAt,expectedPriceCents:cleaning.priceCents,name:'Add On',email:`addon-${randomUUID()}@example.com`,phone:'',contact:'Email',address:'9 Spout St',city:'Austin',zip:'78701',stories:'One story',guards:'No',notes:'',consent:true};
  await assert.rejects(createBooking(input),/price has changed/);
  const receipt=await createBooking({...input,requestId:randomUUID(),expectedPriceCents:cleaning.priceCents+4000});
- const stored=await db.collection('bookings').findOne({_id:receipt.reference});
+ const stored=await db.collection('bookings').findOne({_id:receipt.id});
  assert.equal(stored.service.name,`${cleaning.name} + Downspout concern`);assert.equal(stored.service.priceCents,cleaning.priceCents+4000);assert.equal(stored.service.addOns[0].id,'downspout-concern');
  await assert.rejects(availableSlots('gutter-repair',date(21),['downspout-concern']),/add-on/);
  assert.ok((await availableSlots('gutter-repair',date(21))).length);
@@ -156,16 +156,16 @@ test('completing a booking creates a one-time Stripe link for the exact total; a
  const realFetch=globalThis.fetch,calls=[];process.env.STRIPE_SECRET_KEY='sk_test_sample';
  try{
   const current=await getPayments();await savePayments({...current,stripe:{...current.stripe,enabled:true},venmo:{...current.venmo,enabled:false},paypal:{...current.paypal,enabled:false},cashCheck:{...current.cashCheck,enabled:true},otherMethods:[]},actor);
-  const b=await book(22);await db.collection('bookings').updateOne({_id:b.receipt.reference},{$set:{startsAt:new Date(Date.now()-3600000)}});
+  const b=await book(22);await db.collection('bookings').updateOne({_id:b.receipt.id},{$set:{startsAt:new Date(Date.now()-3600000)}});
   globalThis.fetch=async()=>({ok:false,json:async()=>({error:{message:'Invalid API key'}})});
-  await assert.rejects(updateBooking(b.receipt.reference,'completed',actor,{totalCents:21000}),/Invalid API key/);
-  assert.equal((await db.collection('bookings').findOne({_id:b.receipt.reference})).status,'confirmed');
+  await assert.rejects(updateBooking(b.receipt.id,'completed',actor,{totalCents:21000}),/Invalid API key/);
+  assert.equal((await db.collection('bookings').findOne({_id:b.receipt.id})).status,'confirmed');
   globalThis.fetch=async(url,init)=>{calls.push({url,key:init.headers['Idempotency-Key'],body:Object.fromEntries(init.body)});return{ok:true,json:async()=>url.endsWith('/prices')?{id:'price_123'}:{url:'https://buy.stripe.com/test_exact'}};};
-  const [first,second]=await Promise.all([updateBooking(b.receipt.reference,'completed',actor,{totalCents:21000}),updateBooking(b.receipt.reference,'completed',actor,{totalCents:21000})]);
+  const [first,second]=await Promise.all([updateBooking(b.receipt.id,'completed',actor,{totalCents:21000}),updateBooking(b.receipt.id,'completed',actor,{totalCents:21000})]);
   assert.equal(first.invoice.number,second.invoice.number);
   const stripe=first.invoice.payments.find(p=>p.type==='Stripe');assert.equal(stripe.url,'https://buy.stripe.com/test_exact');assert.equal(stripe.exact,true);
   assert.deepEqual(first.invoice.payments.map(p=>p.type),['Cash or check','Stripe']);
-  const price=calls.find(c=>c.url.endsWith('/prices'));assert.equal(price.body.unit_amount,'21000');assert.equal(price.body.currency,'usd');assert.ok(price.key.includes(b.receipt.reference));
+  const price=calls.find(c=>c.url.endsWith('/prices'));assert.equal(price.body.unit_amount,'21000');assert.equal(price.body.currency,'usd');assert.ok(price.key.includes(b.receipt.id));
   const link=calls.find(c=>c.url.endsWith('/payment_links'));assert.equal(link.body['line_items[0][price]'],'price_123');assert.equal(link.body['restrictions[completed_sessions][limit]'],'1');
   assert.equal(new Set(calls.filter(c=>c.url.endsWith('/prices')).map(c=>c.key)).size,1);
  }finally{globalThis.fetch=realFetch;delete process.env.STRIPE_SECRET_KEY;}
@@ -198,37 +198,37 @@ test('gutter repair is hourly with a minimum, books alone or as a cleaning add-o
  const base={name:'Repair Customer',phone:'',contact:'Email',address:'5 Fix St',city:'Austin',zip:'78701',stories:'Two stories',guards:'No',notes:'',consent:true};
  const [alone]=await availableSlots('gutter-repair',date(40));
  const solo=await createBooking({...base,requestId:randomUUID(),email:`repair-${randomUUID()}@example.com`,serviceId:'gutter-repair',startsAt:alone.startsAt,expectedPriceCents:5000});
- const stored=await db.collection('bookings').findOne({_id:solo.reference});assert.equal(stored.service.hourlyRateCents,5000);
- const confirmation=await db.collection('outbox').findOne({_id:`${solo.reference}-confirmation-customer`});assert.ok(confirmation.text.includes('Gutter repair rate: $50.00/hour, $50.00 minimum'));
+ const stored=await db.collection('bookings').findOne({_id:solo.id});assert.equal(stored.service.hourlyRateCents,5000);
+ const confirmation=await db.collection('outbox').findOne({_id:`${solo.id}-confirmation-customer`});assert.ok(confirmation.text.includes('Gutter repair rate: $50.00/hour, $50.00 minimum'));
  const [slot]=await availableSlots('gutter-cleaning',date(41),['gutter-repair']);
  const combo=await createBooking({...base,requestId:randomUUID(),email:`combo-${randomUUID()}@example.com`,serviceId:'gutter-cleaning',addOnIds:['gutter-repair'],startsAt:slot.startsAt,expectedPriceCents:(cleaning.twoStoryPriceCents??cleaning.priceCents)+5000});
- const comboStored=await db.collection('bookings').findOne({_id:combo.reference});assert.equal(comboStored.service.name,`${cleaning.name} + Gutter repair`);assert.equal(comboStored.service.addOns[0].hourlyRateCents,5000);
+ const comboStored=await db.collection('bookings').findOne({_id:combo.id});assert.equal(comboStored.service.name,`${cleaning.name} + Gutter repair`);assert.equal(comboStored.service.addOns[0].hourlyRateCents,5000);
  await assert.rejects(availableSlots('gutter-repair',date(42),['gutter-repair']),/add-on/);
- await db.collection('bookings').updateOne({_id:solo.reference},{$set:{startsAt:new Date(Date.now()-3600000)}});
- await assert.rejects(updateBooking(solo.reference,'completed',actor,{totalCents:12500,hours:2.1}),/quarter-hour/);
- const done=await updateBooking(solo.reference,'completed',actor,{totalCents:12500,hours:2.5});
+ await db.collection('bookings').updateOne({_id:solo.id},{$set:{startsAt:new Date(Date.now()-3600000)}});
+ await assert.rejects(updateBooking(solo.id,'completed',actor,{totalCents:12500,hours:2.1}),/quarter-hour/);
+ const done=await updateBooking(solo.id,'completed',actor,{totalCents:12500,hours:2.5});
  assert.deepEqual(done.invoice.hourly,{name:'Gutter repair',hours:2.5,hourlyRateCents:5000});
- const invoice=await db.collection('outbox').findOne({_id:`${solo.reference}-invoice-customer`});assert.ok(invoice.text.includes('Gutter repair time: 2.5 hours at $50.00/hour'));assert.ok(invoice.text.includes('$125.00'));
+ const invoice=await db.collection('outbox').findOne({_id:`${solo.id}-invoice-customer`});assert.ok(invoice.text.includes('Gutter repair time: 2.5 hours at $50.00/hour'));assert.ok(invoice.text.includes('$125.00'));
 });
 test('Dwight can mark a completed job paid by cash or check, correct it, and only completed jobs qualify',async()=>{
  const current=await getPayments();await savePayments({...current,stripe:{...current.stripe,enabled:false},cashCheck:{...current.cashCheck,enabled:true}},actor);
  const b=await book(44);
- await assert.rejects(recordPayment(b.receipt.reference,'Cash or check',actor),/completed/);
- await db.collection('bookings').updateOne({_id:b.receipt.reference},{$set:{startsAt:new Date(Date.now()-3600000)}});
- await updateBooking(b.receipt.reference,'completed',actor,{totalCents:15000});
- await assert.rejects(recordPayment(b.receipt.reference,'IOU',actor),/how the payment/);
- const {payment}=await recordPayment(b.receipt.reference,'Cash or check',actor);
+ await assert.rejects(recordPayment(b.receipt.id,'Cash or check',actor),/completed/);
+ await db.collection('bookings').updateOne({_id:b.receipt.id},{$set:{startsAt:new Date(Date.now()-3600000)}});
+ await updateBooking(b.receipt.id,'completed',actor,{totalCents:15000});
+ await assert.rejects(recordPayment(b.receipt.id,'IOU',actor),/how the payment/);
+ const {payment}=await recordPayment(b.receipt.id,'Cash or check',actor);
  assert.deepEqual([payment.method,payment.amountCents,payment.recordedBy],['Cash or check',15000,actor]);
- assert.equal((await recordPayment(b.receipt.reference,'Venmo',actor)).payment.method,'Cash or check');
- assert.equal((await recordPayment(b.receipt.reference,null,actor)).payment,null);
- assert.equal((await db.collection('bookings').findOne({_id:b.receipt.reference})).payment,undefined);
- assert.equal((await recordPayment(b.receipt.reference,'Venmo',actor)).payment.method,'Venmo');
+ assert.equal((await recordPayment(b.receipt.id,'Venmo',actor)).payment.method,'Cash or check');
+ assert.equal((await recordPayment(b.receipt.id,null,actor)).payment,null);
+ assert.equal((await db.collection('bookings').findOne({_id:b.receipt.id})).payment,undefined);
+ assert.equal((await recordPayment(b.receipt.id,'Venmo',actor)).payment.method,'Venmo');
 });
 test('a signed Stripe checkout event records the payment on its booking automatically',async()=>{
  const secret='whsec_test',sign=(raw,t=Math.floor(Date.now()/1000))=>`t=${t},v1=${createHmac('sha256',secret).update(`${t}.${raw}`).digest('hex')}`;
- const b=await book(45);await db.collection('bookings').updateOne({_id:b.receipt.reference},{$set:{startsAt:new Date(Date.now()-3600000)}});
- await updateBooking(b.receipt.reference,'completed',actor,{totalCents:15000});
- const raw=JSON.stringify({type:'checkout.session.completed',data:{object:{id:'cs_test_1',payment_status:'paid',amount_total:15000,currency:'usd',metadata:{booking_id:b.receipt.reference}}}});
+ const b=await book(45);await db.collection('bookings').updateOne({_id:b.receipt.id},{$set:{startsAt:new Date(Date.now()-3600000)}});
+ await updateBooking(b.receipt.id,'completed',actor,{totalCents:15000});
+ const raw=JSON.stringify({type:'checkout.session.completed',data:{object:{id:'cs_test_1',payment_status:'paid',amount_total:15000,currency:'usd',metadata:{booking_id:b.receipt.id}}}});
  assert.throws(()=>verifyStripeEvent(raw,sign(raw).replace(/v1=.*/,'v1='+'0'.repeat(64)),secret),/signature/);
  assert.throws(()=>verifyStripeEvent(raw,sign(raw,Math.floor(Date.now()/1000)-600),secret),/Stale/);
  assert.throws(()=>verifyStripeEvent(raw,sign(raw),''),/not configured/);
@@ -236,7 +236,7 @@ test('a signed Stripe checkout event records the payment on its booking automati
  for(const bad of ['t=NaN,v1=abc','t=Infinity,v1=abc',`t=${Math.floor(Date.now()/1000)},v1`])assert.throws(()=>verifyStripeEvent(raw,bad,secret),error=>error.status===400);
  for(const override of [{amount_total:1},{amount_total:15000,currency:'eur'},{amount_total:null},{amount_total:14999}]){
   assert.deepEqual(await handleStripeEvent({...event,data:{object:{...event.data.object,...override}}}),{received:true});
-  assert.equal((await db.collection('bookings').findOne({_id:b.receipt.reference})).payment,undefined);
+  assert.equal((await db.collection('bookings').findOne({_id:b.receipt.id})).payment,undefined);
  }
 
  const result=await handleStripeEvent(event);assert.deepEqual([result.payment.method,result.payment.amountCents,result.payment.reference,result.payment.recordedBy],['Stripe',15000,'cs_test_1','stripe']);

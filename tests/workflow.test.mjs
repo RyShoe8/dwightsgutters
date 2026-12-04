@@ -33,28 +33,29 @@ const outbox = id => db.collection('outbox').findOne({ _id: id });
 
 test('bookings without notes confirm instantly; notes wait for Dwight, who confirms and emails the customer', async () => {
   const instant = await book();
-  assert.equal(instant.receipt.status, 'confirmed'); assert.ok(await outbox(`${instant.receipt.reference}-confirmation-customer`));
+  assert.equal(instant.receipt.status, 'confirmed'); assert.ok(await outbox(`${instant.receipt.id}-confirmation-customer`));
   const noted = await book({ days: 4, notes: 'Gate code 1234, dog in the yard' });
-  assert.equal(noted.receipt.status, 'pending'); assert.equal(await outbox(`${noted.receipt.reference}-confirmation-customer`), null);
-  const adminMail = await outbox(`${noted.receipt.reference}-confirmation-admin`);
-  assert.ok(adminMail.text.includes('needs your confirmation')); assert.ok(adminMail.text.includes('Customer: Pat Example')); assert.ok(adminMail.text.includes(`id=${noted.receipt.reference}&action=reply`)); assert.ok(adminMail.text.includes('12 Oak Ln')); assert.ok(adminMail.html.includes('Gate code 1234'));
-  await assert.rejects(updateBooking(noted.receipt.reference, 'completed', actor, { totalCents: 15000 }), /Confirm this booking/);
-  const result = await confirmBooking(noted.receipt.reference, actor);
-  assert.equal(result.delivery, 'email'); assert.equal((await db.collection('bookings').findOne({ _id: noted.receipt.reference })).status, 'confirmed');
-  const mail = await outbox(`${noted.receipt.reference}-confirmation-customer`); assert.ok(mail.text.includes('/book/change/#token='));
-  assert.equal((await confirmBooking(noted.receipt.reference, actor)).alreadyConfirmed, true);
+  assert.equal(noted.receipt.status, 'pending'); assert.equal(await outbox(`${noted.receipt.id}-confirmation-customer`), null);
+  const adminMail = await outbox(`${noted.receipt.id}-confirmation-admin`);
+  assert.ok(adminMail.text.includes('needs your confirmation')); assert.ok(adminMail.text.includes('Customer: Pat Example')); assert.ok(adminMail.text.includes(`id=${noted.receipt.id}&action=reply`)); assert.ok(adminMail.text.includes('12 Oak Ln')); assert.ok(adminMail.html.includes('Gate code 1234'));
+  await assert.rejects(updateBooking(noted.receipt.id, 'completed', actor, { totalCents: 15000 }), /Confirm this booking/);
+  const result = await confirmBooking(noted.receipt.id, actor);
+  assert.equal(result.delivery, 'email'); assert.equal((await db.collection('bookings').findOne({ _id: noted.receipt.id })).status, 'confirmed');
+  const mail = await outbox(`${noted.receipt.id}-confirmation-customer`); assert.ok(mail.text.includes('/book/change/#token='));
+  assert.equal((await confirmBooking(noted.receipt.id, actor)).alreadyConfirmed, true);
 });
 test('phone customers get a copy-ready text instead of emails, with a working change link', async () => {
   const b = await book({ days: 5, contact: 'Text' });
-  assert.equal(b.receipt.delivery, 'text'); assert.equal(await outbox(`${b.receipt.reference}-confirmation-customer`), null);
-  const text = await bookingText(b.receipt.reference, 'confirmation');
+  assert.equal(b.receipt.delivery, 'text'); assert.equal(await outbox(`${b.receipt.id}-confirmation-customer`), null);
+  const text = await bookingText(b.receipt.id, 'confirmation');
+
   for (const part of ['Hi Pat!', 'Gutter cleaning', '12 Oak Ln', '$150.00', '737-425-1697']) assert.ok(text.includes(part), part);
   const token = text.match(/#token=([a-f0-9]{64})/)[1];
   assert.equal((await getChangeDetails(token)).service, 'Gutter cleaning');
-  await db.collection('bookings').updateOne({ _id: b.receipt.reference }, { $set: { startsAt: new Date(Date.now() - 3600000) } });
-  const done = await updateBooking(b.receipt.reference, 'completed', actor, { totalCents: 17500 });
-  assert.equal(done.delivery, 'text'); assert.equal(await outbox(`${b.receipt.reference}-invoice-customer`), null);
-  const invoice = await bookingText(b.receipt.reference, 'invoice');
+  await db.collection('bookings').updateOne({ _id: b.receipt.id }, { $set: { startsAt: new Date(Date.now() - 3600000) } });
+  const done = await updateBooking(b.receipt.id, 'completed', actor, { totalCents: 17500 });
+  assert.equal(done.delivery, 'text'); assert.equal(await outbox(`${b.receipt.id}-invoice-customer`), null);
+  const invoice = await bookingText(b.receipt.id, 'invoice');
   assert.ok(invoice.includes(done.invoice.number)); assert.ok(invoice.includes('$175.00')); assert.ok(invoice.includes('Cash or check'));
 });
 test('gutter repair as a cleaning add-on reserves 30 more minutes, not its full hour', async () => {
@@ -82,9 +83,9 @@ test('seasonal upkeep books two cleanings, $50 off the second, past the book-ahe
   await assert.rejects(book({ serviceId: 'seasonal-upkeep', days: 7, expected: 30000, second: secondSlot.startsAt }), /price has changed/);
   const plan = await book({ serviceId: 'seasonal-upkeep', days: 7, expected: 25000, second: secondSlot.startsAt });
   assert.equal(plan.receipt.second.priceCents, 10000); assert.equal(plan.receipt.second.discountCents, 5000);
-  const visits = await db.collection('bookings').find({ planId: plan.receipt.reference }).sort({ visit: 1 }).toArray();
+  const visits = await db.collection('bookings').find({ planId: plan.receipt.id }).sort({ visit: 1 }).toArray();
   assert.deepEqual(visits.map(v => [v.visit, v.service.priceCents]), [[1, 15000], [2, 10000]]);
-  const mail = await outbox(`${plan.receipt.reference}-confirmation-customer`);
+  const mail = await outbox(`${plan.receipt.id}-confirmation-customer`);
   assert.ok(mail.text.includes('Second cleaning')); assert.ok(mail.text.includes('you save $50.00')); assert.equal((mail.text.match(/#token=/g) || []).length, 2);
 });
 test('a month before the second cleaning the customer is reminded once and can confirm from the email', async () => {
@@ -102,30 +103,30 @@ test('a month before the second cleaning the customer is reminded once and can c
 });
 test('six months after a single cleaning, customers get a follow-up unless they rebooked or opted out', async () => {
   const ago = DateTime.now().minus({ months: 7 }).toJSDate();
-  const make = async days => { const b = await book({ days }); await db.collection('bookings').updateOne({ _id: b.receipt.reference }, { $set: { status: 'completed', startsAt: ago, completedAt: ago } }); return b; };
+  const make = async days => { const b = await book({ days }); await db.collection('bookings').updateOne({ _id: b.receipt.id }, { $set: { status: 'completed', startsAt: ago, completedAt: ago } }); return b; };
   const lapsed = await make(8), returning = await make(9), optedOut = await make(10);
   const again = await book({ days: 11 });
-  const returningBooking = await db.collection('bookings').findOne({ _id: returning.receipt.reference });
-  await db.collection('bookings').updateOne({ _id: again.receipt.reference }, { $set: { customerId: returningBooking.customerId } });
-  const optedBooking = await db.collection('bookings').findOne({ _id: optedOut.receipt.reference });
+  const returningBooking = await db.collection('bookings').findOne({ _id: returning.receipt.id });
+  await db.collection('bookings').updateOne({ _id: again.receipt.id }, { $set: { customerId: returningBooking.customerId } });
+  const optedBooking = await db.collection('bookings').findOne({ _id: optedOut.receipt.id });
   await db.collection('customers').updateOne({ _id: optedBooking.customerId }, { $set: { marketingOptOut: true } });
   const queued = await runScheduledMessages();
-  assert.ok(queued.includes(`${lapsed.receipt.reference}-followup`));
-  assert.ok(!queued.includes(`${returning.receipt.reference}-followup`)); assert.ok(!queued.includes(`${optedOut.receipt.reference}-followup`));
-  assert.equal((await db.collection('bookings').findOne({ _id: returning.receipt.reference })).followUpSkipped, 'rebooked');
-  const mail = await outbox(`${lapsed.receipt.reference}-followup`); assert.ok(mail.text.includes('Reply “stop”'));
-  assert.ok(!(await runScheduledMessages()).includes(`${lapsed.receipt.reference}-followup`));
+  assert.ok(queued.includes(`${lapsed.receipt.id}-followup`));
+  assert.ok(!queued.includes(`${returning.receipt.id}-followup`)); assert.ok(!queued.includes(`${optedOut.receipt.id}-followup`));
+  assert.equal((await db.collection('bookings').findOne({ _id: returning.receipt.id })).followUpSkipped, 'rebooked');
+  const mail = await outbox(`${lapsed.receipt.id}-followup`); assert.ok(mail.text.includes('Reply “stop”'));
+  assert.ok(!(await runScheduledMessages()).includes(`${lapsed.receipt.id}-followup`));
 });
 test('a paid job gets one thank-you email with an unconditional $25 credit and easy review links', async () => {
   const b = await book({ days: 12 });
-  await db.collection('bookings').updateOne({ _id: b.receipt.reference }, { $set: { startsAt: new Date(Date.now() - 3600000) } });
-  await updateBooking(b.receipt.reference, 'completed', actor, { totalCents: 15000 });
-  await recordPayment(b.receipt.reference, 'Cash or check', actor);
-  const mail = await outbox(`${b.receipt.reference}-review-request`);
+  await db.collection('bookings').updateOne({ _id: b.receipt.id }, { $set: { startsAt: new Date(Date.now() - 3600000) } });
+  await updateBooking(b.receipt.id, 'completed', actor, { totalCents: 15000 });
+  await recordPayment(b.receipt.id, 'Cash or check', actor);
+  const mail = await outbox(`${b.receipt.id}-review-request`);
   for (const part of ['$25 off your next gutter cleaning', 'share.google', 'The $25 credit is yours either way']) assert.ok(mail.text.includes(part), part);
   assert.equal(/yelp/i.test(mail.text + mail.html), false, 'no Yelp review request');
-  await recordPayment(b.receipt.reference, null, actor); await recordPayment(b.receipt.reference, 'Venmo', actor);
-  assert.equal(await db.collection('outbox').countDocuments({ _id: `${b.receipt.reference}-review-request` }), 1);
+  await recordPayment(b.receipt.id, null, actor); await recordPayment(b.receipt.id, 'Venmo', actor);
+  assert.equal(await db.collection('outbox').countDocuments({ _id: `${b.receipt.id}-review-request` }), 1);
 });
 test('two-story jobs reserve their longer appointment, and only fit where the full time is open', async () => {
   const seeded = await db.collection('services').findOne({ _id: 'gutter-repair' }); assert.equal(seeded.twoStoryDurationMinutes, 90);
@@ -137,7 +138,7 @@ test('two-story jobs reserve their longer appointment, and only fit where the fu
   const input = { requestId: randomUUID(), serviceId: 'gutter-repair', addOnIds: [], startsAt: one.at(-1).startsAt, expectedPriceCents: 5000, name: 'Tall Home', email: `tall-${randomUUID()}@example.com`, phone: '', contact: 'Email', address: '9 High St', city: 'Austin', zip: '78701', stories: 'Two stories', guards: 'No', notes: '', consent: true };
   await assert.rejects(createBooking(input), /no longer available/);
   const receipt = await createBooking({ ...input, requestId: randomUUID(), startsAt: two[0].startsAt });
-  const stored = await db.collection('bookings').findOne({ _id: receipt.reference });
+  const stored = await db.collection('bookings').findOne({ _id: receipt.id });
   assert.equal(stored.service.durationMinutes, 90); assert.equal((stored.endsAt - stored.startsAt) / 60000, 90);
 });
 test('the suggested second cleaning is the first open day six months after the first', async () => {
