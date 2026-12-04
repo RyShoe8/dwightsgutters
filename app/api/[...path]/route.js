@@ -1,3 +1,4 @@
+import {websiteAnalytics} from '../../../lib/websiteAnalytics.mjs';
 import {publicPaymentMethods} from '../../../lib/paymentOptions.mjs';
 import {getAccess,authorizeRoute,authorizeTarget,listTeam,saveMember,personalSchedule} from '../../../lib/access.mjs';
 import { deleteBooking, deleteCustomer } from '../../../lib/bookings.mjs';
@@ -144,6 +145,11 @@ async function handler(request, context) {
     const actor = await requireAdmin(secret);
     const access=await getAccess(actor);
     authorizeRoute(access.role,route,method);
+    if(route === 'admin/analytics' && method === 'GET') {
+      const days=Number(url.searchParams.get('days') || 28);
+      if(![7,28,90].includes(days)) fail(400,'Choose 7, 28, or 90 days.');
+      return json(await websiteAnalytics(days));
+    }
     if (route === 'admin/nucleas/service-metrics' && method === 'GET') {
       const { db } = await database();
       return json(await serviceMetrics(db));
