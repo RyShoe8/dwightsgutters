@@ -125,3 +125,22 @@ test('booking references are short, unique Dwight-N values', async () => {
   const byPlan = new Map(rows.map(b => [b.planId || b._id, b.reference]));
   assert.equal(new Set(byPlan.values()).size, byPlan.size);
 });
+
+test('bookings record who handles them, and that name goes on the email and text', async () => {
+  await db.collection('admins').updateOne({ _id: 'mike@example.com' }, { $set: { name: 'Mike', role: 'staff', enabled: true } }, { upsert: true });
+  const slot = await openSlot(7);
+  const input = details(slot.startsAt, { expectedPriceCents: await price(), notes: '', name: 'Jo Smith', handlerEmail: 'mike@example.com' });
+  await bookings.createBooking(input, 'owner@example.com');
+  const saved = await db.collection('bookings').findOne({ _id: input.requestId });
+  assert.deepEqual(saved.handler, { email: 'mike@example.com', name: 'Mike' });
+  const mail = await db.collection('outbox').findOne({ _id: `${input.requestId}-confirmation-customer` });
+  assert.ok(mail.subject.includes('Jo'));
+  assert.ok(mail.text.includes('Hi Jo!'));
+  assert.ok(mail.text.includes('Your gutter pro: Mike'));
+  const { confirmationText } = await import('../lib/messages.mjs');
+  assert.ok(confirmationText(saved, 'https://example.test').includes('This is Mike with Dwight’s Gutters'));
+  await assert.rejects(bookings.assignHandler(input.requestId, 'nobody@example.com', 'owner@example.com'), /active team member/);
+  await db.collection('admins').updateOne({ _id: 'sam@example.com' }, { $set: { name: 'Sam', role: 'staff', enabled: true } }, { upsert: true });
+  assert.equal((await bookings.assignHandler(input.requestId, 'sam@example.com', 'owner@example.com')).handler.name, 'Sam');
+  assert.equal((await db.collection('bookings').findOne({ _id: input.requestId })).handler.name, 'Sam');
+});

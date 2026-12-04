@@ -8,10 +8,10 @@ import { useAvailability } from './BookingForm';
 import { addOnMinutes, defaultSecondDate, isPlan, minutesFor, money, priceFor, priceLabel, storyOptions } from '../lib/pricing.mjs';
 // Owners and staff add a booking for a customer, such as one who called. Offers every open time
 // within business hours, including times online customers can't book (see adminSchedule).
-export default function AddBooking({ onSave, onCancel }) {
+export default function AddBooking({ onSave, onCancel, team = [], actor }) {
   const [requestId] = useState(() => crypto.randomUUID());
   const [catalog, setCatalog] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(''); // '', 'add' or 'test'
-  const [serviceId, setServiceId] = useState(''), [stories, setStories] = useState(storyOptions[0]), [addOnIds, setAddOnIds] = useState([]), [contact, setContact] = useState('Email'), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [zip, setZip] = useState('');
+  const [handlerEmail, setHandlerEmail] = useState(() => team.some(m => m.email === actor) ? actor : team[0]?.email || ''), [serviceId, setServiceId] = useState(''), [stories, setStories] = useState(storyOptions[0]), [addOnIds, setAddOnIds] = useState([]), [contact, setContact] = useState('Email'), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [zip, setZip] = useState('');
   const [date, setDate] = useState(''), [slot, setSlot] = useState(''), [date2, setDate2] = useState(''), [date2Chosen, setDate2Chosen] = useState(false), [slot2, setSlot2] = useState('');
   useEffect(() => { fetch('/api/catalog/').then(async response => { const data = await response.json(); if (!response.ok) throw Error(data.error); setCatalog(data); setServiceId(data.services[0]?._id || ''); }).catch(e => setError(e.message)); }, []);
   const base = catalog?.services.find(s => s._id === serviceId), plan = isPlan(base);
@@ -35,7 +35,7 @@ export default function AddBooking({ onSave, onCancel }) {
     // The Test button books the same appointment at $0, so its invoice is $0 and is marked paid when sent.
     const test = event.nativeEvent.submitter?.value === 'test';
     setBusy(test ? 'test' : 'add'); setError('');
-    try { await onSave({ ...Object.fromEntries(new FormData(event.currentTarget)), requestId, serviceId, stories, addOnIds: chosen.map(a => a._id), startsAt: slot, ...(plan ? { secondStartsAt: slot2 } : {}), expectedPriceCents: test ? 0 : firstPrice + secondPrice, ...(test ? { test: true } : {}) }); }
+    try { await onSave({ ...Object.fromEntries(new FormData(event.currentTarget)), requestId, serviceId, stories, addOnIds: chosen.map(a => a._id), startsAt: slot, ...(plan ? { secondStartsAt: slot2 } : {}), expectedPriceCents: test ? 0 : firstPrice + secondPrice, ...(test ? { test: true } : {}), ...(handlerEmail ? { handlerEmail } : {}) }); }
     catch (e) { setError(e.message); setBusy(''); }
   }
   return <section className="add-booking" aria-label="Add a booking"><h3>Add a booking</h3><p className="fine">Any open time within business hours is available here, including short-notice times customers can’t book online. The booking is confirmed right away, and the customer gets the usual confirmation.</p>
@@ -54,6 +54,8 @@ export default function AddBooking({ onSave, onCancel }) {
       <label>Street address<input name="address" required maxLength={160} autoComplete="off"/></label>
       <div className="field-grid"><label>City<input name="city" required defaultValue="Austin" maxLength={160} autoComplete="off"/></label><label>ZIP code<input name="zip" value={zip} onChange={e => setZip(e.target.value)} required pattern="[0-9]{5}" maxLength={5} inputMode="numeric" autoComplete="off"/></label><label>Gutter guards?<BrandedSelect name="guards"><option>Not sure</option><option>Yes</option><option>No</option></BrandedSelect></label></div>
       {outsideArea && <p className="fine" role="status">ZIP {zip} is outside the online service area. You can still add this booking.</p>}
+      {team.length > 0 && <label>Handled by<BrandedSelect value={handlerEmail} onChange={e => setHandlerEmail(e.target.value)}>{team.map(m => <option key={m.email} value={m.email}>{m.name}</option>)}</BrandedSelect></label>}
+      {team.length > 0 && <p className="fine">Their name goes on the customer’s confirmation email and text.</p>}
       <label>Notes<textarea name="notes" rows={3} maxLength={2000} placeholder="Access, visible overflow, or specific concerns"/></label>
       {error && <p className="notice error" role="alert">{error}</p>}
       <div className="form-actions"><button className="small-button" value="add" disabled={Boolean(busy) || !slot || (plan && !slot2)}>{busy === 'add' ? 'Adding…' : plan ? 'Add both cleanings' : 'Add booking'}</button><button className="small-button test-button" value="test" disabled={Boolean(busy) || !slot || (plan && !slot2)} title="Books this time at $0 to try the full flow. Its $0 invoice can be sent any time and is marked paid automatically.">{busy === 'test' ? 'Adding test…' : 'Test'}</button><button type="button" className="text-link" onClick={onCancel}>Cancel</button></div>

@@ -101,7 +101,7 @@ test('CRM edit retains booking history, duplicate emails rejected', async () => 
 });
 test('outbox capture is idempotent, escaped email uses approved logo, failed delivery preserves booking', async () => {
   const b = await db.collection('bookings').findOne(); const mail = bookingEmail({ ...b, name: '<script>alert(1)</script>' });
-  assert.ok(mail.html.includes('&lt;script&gt;')); assert.ok(!mail.html.includes('<script>')); assert.ok(mail.html.includes('/assets/logo.png'));
+  assert.ok(mail.html.includes('&lt;script&gt;')); assert.ok(!mail.html.includes('<script>')); assert.ok(mail.html.includes('/assets/email-logo.png'));
   delete process.env.EMAIL_TRANSPORT; delete process.env.RESEND_API_KEY;
   const failed = await flushOutbox({ ids: [`${b._id}-confirmation-customer`], limit: 1 }); assert.equal(failed[0].status, 'pending');
   assert.equal(await db.collection('bookings').countDocuments(), 1);
