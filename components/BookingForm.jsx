@@ -57,7 +57,7 @@ export default function BookingForm() {
   if (receipt) {
     const pending = receipt.status === 'pending', byText = receipt.delivery === 'text', byPhone=receipt.delivery==='phone';
     return <section role="status"><span className="success-icon">✓</span><p className="eyebrow">{pending ? 'REQUEST RECEIVED' : 'BOOKING CONFIRMED'}</p><h2>{pending ? 'Thanks! Dwight will confirm shortly.' : 'You’re on the calendar.'}</h2>
-      <p><strong>{receipt.service}</strong><br/>{receipt.second ? 'First cleaning: ' : ''}{receipt.when}<br/>Starting at {money(receipt.priceCents)}</p>
+      <p><strong>{receipt.service}</strong><br/>{receipt.second ? 'First cleaning: ' : ''}{receipt.when}<br/>Quoted Price: {money(receipt.priceCents)}</p>
       {receipt.second && <p><strong>Second cleaning:</strong> {receipt.second.when}<br/>{money(receipt.second.priceCents)}{receipt.second.discountCents ? ` (you save ${money(receipt.second.discountCents)})` : ''}<br/><span className="fine">We’ll check in a month before to confirm it.</span></p>}
       <p className="fine">Reference: {receipt.reference}</p>
       <p>{pending ? `Because you left a note, Dwight will read it and confirm your booking by ${byPhone?'phone':byText ? 'text' : 'email'}. Your time is held for you.` : byPhone ? 'Dwight will call you to confirm your details and discuss any changes.' : byText ? 'Dwight will text you a confirmation with your details and a link to change your time.' : receipt.emailStatus === 'captured' ? 'Local test: the confirmation email was captured in the development inbox. No email was sent.' : receipt.emailStatus === 'accepted' ? 'Your confirmation has been submitted for email delivery.' : 'Your booking is saved. Your confirmation email is queued for delivery.'}</p>
