@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {analyticsClient,reportPeriod} from '../lib/websiteAnalytics.mjs';
 import {authorizeRoute} from '../lib/access.mjs';
 const now=()=>new Date('2026-12-04T12:00:00Z');
-const env={NUCLEAS_API_URL:'https://nucleas.example',NUCLEAS_REPORTING_TOKEN:'private-token',NUCLEAS_COMPANY_ID:'company',NUCLEAS_SITE:'dwightsgutters.com'};
+const env={NUCLEAS_API_URL:'https://nucleas.example',NUCLEAS_REPORTING_TOKEN:'private-token'};
 function fixture(days=7){
  const period=reportPeriod(days,now());
  const metric={total:3,previous:null,series:[{date:period.start,value:3}],coverage:{...period,days,observed:1,previousObserved:0}};
@@ -25,9 +25,16 @@ test('fetches Nucleas server-side, bounds redirects, caches and strips unknown f
  const data=await report(7);await report(7);assert.equal(calls,1);assert.equal(data.analytics.sessions,3);assert.equal(data.analytics.partial,true);assert.equal(data.analytics.previousSessions,null);assert.equal(data.analytics.trend.length,1);assert.ok(!JSON.stringify(data).includes('secret'));assert.ok(!JSON.stringify(data).includes('private-token'));
  await report(28);assert.equal(calls,2);
 });
-test('wrong tenant, website, period, malformed numbers and duplicates fail closed',async()=>{
- const changes=[d=>d.companyId='other',d=>d.site='other.com',d=>d.period.end='2026-11-30',d=>d.metrics.sessions.total=-1,d=>d.metrics.sessions.series.push(d.metrics.sessions.series[0]),d=>d.metrics.sessions.previous=4,d=>d.metrics.sessions.coverage.observed=2];
+test('missing company identity, wrong website, period, malformed numbers and duplicates fail closed',async()=>{
+ const changes=[d=>delete d.companyId,d=>d.companyId='',d=>d.companyId=42,d=>d.site='other.com',d=>d.period.end='2026-11-30',d=>d.metrics.sessions.total=-1,d=>d.metrics.sessions.series.push(d.metrics.sessions.series[0]),d=>d.metrics.sessions.previous=4,d=>d.metrics.sessions.coverage.observed=2];
  for(const change of changes){const data=fixture();change(data);const report=analyticsClient({env,now,request:async()=>response(data)});assert.equal((await report(7)).analytics.status,'unavailable');}
+});
+test('only two variables are required and obsolete site overrides cannot bypass the canonical host',async()=>{
+ const data=fixture();data.companyId='credential-bound-company';
+ assert.equal((await analyticsClient({env,now,request:async()=>response(data)})(7)).analytics.status,'connected');
+ data.site='other.com';
+ const legacyEnv={...env,NUCLEAS_SITE:'other.com',NUCLEAS_COMPANY_ID:'credential-bound-company'};
+ assert.equal((await analyticsClient({env:legacyEnv,now,request:async()=>response(data)})(7)).analytics.status,'unavailable');
 });
 test('missing history is distinct from observed zero',async()=>{
  const data=fixture();data.metrics.sessions={total:null,previous:null,series:[],coverage:{...data.metrics.sessions.coverage,observed:0}};data.metrics.page_views=structuredClone(data.metrics.sessions);
