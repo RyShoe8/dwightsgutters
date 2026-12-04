@@ -33,7 +33,7 @@ test('a booking needs an email or a phone number, and one alone sets the contact
 
 test('phone-only customers can book online and stay separate from each other', async () => {
   const one = await form({ phone: '5125550101' }), two = await form({ phone: '5125550102' });
-  assert.equal((await bookings.createBooking(one)).delivery, 'text');
+  assert.equal((await bookings.createBooking(one)).delivery, 'phone');
   await bookings.createBooking(two);
   const first = await db.collection('customers').findOne({ phone: '512-555-0101' }), second = await db.collection('customers').findOne({ phone: '512-555-0102' });
   assert.ok(first && second); assert.notEqual(first._id, second._id);

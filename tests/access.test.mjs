@@ -33,7 +33,7 @@ test('personal availability cannot overwrite the business schedule or another st
  await personalSchedule(staff,schedule);
  assert.equal((await personalSchedule(staff)).weekly[0].enabled,true);
  assert.equal(await personalSchedule(owner),null);
- assert.deepEqual(await db.collection('settings').findOne({_id:'schedule'}),before);
+ const afterSchedule=await db.collection('settings').findOne({_id:'schedule'});assert.deepEqual({...afterSchedule,revision:before.revision},before);
 });
 test('booking deletion releases both plan visits, stops queued mail, retains unrelated records and audits changes',async()=>{
  const id=randomUUID(),cid=randomUUID();

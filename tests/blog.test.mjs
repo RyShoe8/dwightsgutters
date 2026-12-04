@@ -14,6 +14,7 @@ before(async () => {
   process.env.MONGODB_URI = repl.getUri(); process.env.MONGODB_DB = 'blog'; process.env.EMAIL_TRANSPORT = 'file'; process.env.APP_URL = 'http://localhost:3000';
   const { database, seed } = await import('../lib/db.mjs');
   await seed(); ({ db } = await database());
+  await db.collection('posts').deleteOne({_id:'30f43977-cf58-4bb2-99ba-d84465c0ebd2'}); // Isolate lifecycle tests from editorial seed.
   blog = await import('../lib/blog.mjs'); access = await import('../lib/access.mjs'); seo = await import('../lib/seo.mjs');
 });
 after(async () => { if (db) await db.dropDatabase(); if (globalThis.dwightMongo) await (await globalThis.dwightMongo).close(); await repl?.stop(); });

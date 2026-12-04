@@ -61,7 +61,7 @@ test('an added booking cannot overlap another or fall outside business hours', a
 
 test('a phone customer is left for staff to text', async () => {
   const slot = await openSlot(6);
-  const input = details(slot.startsAt, { expectedPriceCents: await price(), contact: 'Phone', phone: '5125550123' });
+  const input = details(slot.startsAt, { expectedPriceCents: await price(), contact: 'Text', phone: '5125550123' });
   const result = await bookings.createBooking(input, 'staff@example.com');
   assert.equal(result.delivery, 'text');
   assert.equal(await db.collection('outbox').findOne({ _id: `${input.requestId}-confirmation-customer` }), null);
@@ -81,4 +81,32 @@ test('owners and staff can add bookings', () => {
     assert.doesNotThrow(() => access.authorizeRoute(role, 'admin/booking-dates', 'GET'));
     assert.doesNotThrow(() => access.authorizeRoute(role, 'admin/booking-slots', 'GET'));
   }
+});
+
+test('unavailable staff are excluded and forged assignment is rejected',async()=>{
+ const {availableWorkers}=await import('../lib/staffAvailability.mjs');
+ const date=DateTime.now().setZone('America/Chicago').plus({days:20}).toISODate();
+ await db.collection('admins').insertMany([{_id:'off@example.com',name:'Off duty',enabled:true,role:'staff'},{_id:'on@example.com',name:'On duty',enabled:true,role:'staff'}]);
+ const hours={enabled:true,weekly:everyDay,exceptions:[]};
+ await db.collection('staffSchedules').insertMany([{_id:'off@example.com',...hours,enabled:false},{_id:'on@example.com',...hours}]);
+ const slots=await bookings.availableSlots('gutter-cleaning',date,[],{admin:true});
+ assert.ok(slots.length);assert.deepEqual(slots[0].staff.map(s=>s.email),['on@example.com']);
+ await assert.rejects(bookings.createBooking(details(slots[0].startsAt,{expectedPriceCents:await price(),assignedTo:'off@example.com'}),'staff@example.com'),/No available staff/);
+ await db.collection('staffSchedules').updateOne({_id:'on@example.com'},{$set:{enabled:false}});
+ assert.deepEqual(await bookings.availableSlots('gutter-cleaning',date,[],{admin:true}),[]);
+ await db.collection('staffSchedules').deleteMany({});
+});
+test('Past Booking records completed payment atomically and releases the selected future slot',async()=>{
+ const slot=await openSlot(25),input=details(slot.startsAt,{expectedPriceCents:await price(),pastBooking:true,paymentMethod:'Venmo',contact:'Phone',phone:'5125550188'});
+ const result=await bookings.createBooking(input,'staff@example.com');assert.equal(result.status,'completed');
+ const saved=await db.collection('bookings').findOne({_id:input.requestId});assert.equal(saved.payment.method,'Venmo');assert.equal(saved.payment.amountCents,saved.invoice.totalCents);assert.equal(saved.contact,'Phone');assert.equal(saved.rescheduleTokenHash,undefined);
+ assert.equal(await db.collection('outbox').countDocuments({_id:{$in:[input.requestId+'-confirmation-admin',input.requestId+'-confirmation-customer']}}),0);
+ const date=DateTime.fromISO(slot.startsAt).setZone('America/Chicago').toISODate();
+ assert.ok((await bookings.availableSlots('gutter-cleaning',date,[],{admin:true})).some(s=>s.startsAt===slot.startsAt));
+ await bookings.createBooking(input,'staff@example.com');assert.equal(await db.collection('bookings').countDocuments({_id:input.requestId}),1);
+});
+test('contact preference distinguishes text and phone and survives on each booking',async()=>{
+ for(const [contact,days,delivery] of [['Text',26,'text'],['Phone',27,'phone'],['Email',28,'email']]){
+ const slot=await openSlot(days),input=details(slot.startsAt,{expectedPriceCents:await price(),contact,phone:'5125550177'});const result=await bookings.createBooking(input,'staff@example.com');assert.equal(result.delivery,delivery);assert.equal((await db.collection('bookings').findOne({_id:input.requestId})).contact,contact);
+ }
 });

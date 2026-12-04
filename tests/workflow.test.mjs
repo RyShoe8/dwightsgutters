@@ -26,7 +26,7 @@ before(async () => {
 after(async () => { if (db) await db.dropDatabase(); if (globalThis.dwightMongo) await (await globalThis.dwightMongo).close(); await repl?.stop(); });
 async function book({ serviceId = 'gutter-cleaning', days = 3, notes = '', contact = 'Email', addOnIds = [], second, expected } = {}) {
   const [slot] = await availableSlots(serviceId, date(days), addOnIds);
-  const input = { requestId: randomUUID(), serviceId, addOnIds, startsAt: slot.startsAt, expectedPriceCents: expected ?? 15000, name: 'Pat Example', email: `pat-${randomUUID()}@example.com`, phone: contact === 'Phone' ? '512-555-0142' : '', contact, address: '12 Oak Ln', city: 'Austin', zip: '78701', stories: 'One story', guards: 'No', notes, consent: true, ...(second ? { secondStartsAt: second } : {}) };
+  const input = { requestId: randomUUID(), serviceId, addOnIds, startsAt: slot.startsAt, expectedPriceCents: expected ?? 15000, name: 'Pat Example', email: `pat-${randomUUID()}@example.com`, phone: ['Text','Phone'].includes(contact) ? '512-555-0142' : '', contact, address: '12 Oak Ln', city: 'Austin', zip: '78701', stories: 'One story', guards: 'No', notes, consent: true, ...(second ? { secondStartsAt: second } : {}) };
   return { receipt: await createBooking(input), input };
 }
 const outbox = id => db.collection('outbox').findOne({ _id: id });
@@ -45,7 +45,7 @@ test('bookings without notes confirm instantly; notes wait for Dwight, who confi
   assert.equal((await confirmBooking(noted.receipt.reference, actor)).alreadyConfirmed, true);
 });
 test('phone customers get a copy-ready text instead of emails, with a working change link', async () => {
-  const b = await book({ days: 5, contact: 'Phone' });
+  const b = await book({ days: 5, contact: 'Text' });
   assert.equal(b.receipt.delivery, 'text'); assert.equal(await outbox(`${b.receipt.reference}-confirmation-customer`), null);
   const text = await bookingText(b.receipt.reference, 'confirmation');
   for (const part of ['Hi Pat!', 'Gutter cleaning', '12 Oak Ln', '$150.00', '737-425-1697']) assert.ok(text.includes(part), part);

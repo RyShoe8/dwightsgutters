@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import {paymentReceivedMethods} from '../lib/paymentOptions.mjs';
 import BrandedSelect from './BrandedSelect';
 import DatePicker from './DatePicker';
 import PhoneInput from './PhoneInput';
@@ -9,7 +10,8 @@ import { addOnMinutes, defaultSecondDate, isPlan, minutesFor, money, priceFor, p
 // Owners and staff add a booking for a customer, such as one who called. Offers every open time
 // within business hours, including times online customers can't book (see adminSchedule).
 export default function AddBooking({ onSave, onCancel }) {
-  const [requestId] = useState(() => crypto.randomUUID());
+  const [pastBooking,setPastBooking]=useState(false),[paymentMethod,setPaymentMethod]=useState(''),[assignedTo,setAssignedTo]=useState('');
+  const [requestId,setRequestId] = useState(() => crypto.randomUUID());
   const [catalog, setCatalog] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [serviceId, setServiceId] = useState(''), [stories, setStories] = useState(storyOptions[0]), [addOnIds, setAddOnIds] = useState([]), [contact, setContact] = useState('Email'), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [zip, setZip] = useState('');
   const [date, setDate] = useState(''), [slot, setSlot] = useState(''), [date2, setDate2] = useState(''), [date2Chosen, setDate2Chosen] = useState(false), [slot2, setSlot2] = useState('');
@@ -21,6 +23,7 @@ export default function AddBooking({ onSave, onCancel }) {
   const [slots, slotsLoading] = useAvailability(service && date && `/api/admin/booking-slots/?${service}&date=${date}${addOnQuery}`, setSlot, setError);
   const [dates2, dates2Loading] = useAvailability(plan && date && `/api/admin/booking-dates/?${service}&visit=2&after=${date}`, setDate2, setError);
   const [slots2, slots2Loading] = useAvailability(plan && date2 && `/api/admin/booking-slots/?${service}&visit=2&date=${date2}`, setSlot2, setError);
+  useEffect(()=>setAssignedTo(''),[slot]);
   useEffect(() => { if (plan && date && !date2Chosen && dates2.length) setDate2(defaultSecondDate(date, dates2)); }, [plan, date, date2Chosen, dates2]);
   const addOns = (catalog?.addOns || []).filter(a => a.appliesTo.includes(serviceId)), chosen = addOns.filter(a => addOnIds.includes(a._id));
   const basePrice = base ? priceFor(base, stories) : 0;
@@ -33,7 +36,7 @@ export default function AddBooking({ onSave, onCancel }) {
     event.preventDefault();
     if (!email.trim() && !phone.trim()) { setError('Enter an email address or a phone number.'); return; }
     setBusy(true); setError('');
-    try { await onSave({ ...Object.fromEntries(new FormData(event.currentTarget)), requestId, serviceId, stories, addOnIds: chosen.map(a => a._id), startsAt: slot, ...(plan ? { secondStartsAt: slot2 } : {}), expectedPriceCents: firstPrice + secondPrice }); }
+    try { await onSave({ ...Object.fromEntries(new FormData(event.currentTarget)), requestId, serviceId, stories, pastBooking,paymentMethod:pastBooking?new FormData(event.currentTarget).get('paymentMethod'):undefined,...(assignedTo?{assignedTo}:{}), addOnIds: chosen.map(a => a._id), startsAt: slot, ...(plan ? { secondStartsAt: slot2 } : {}), expectedPriceCents: firstPrice + secondPrice }); }
     catch (e) { setError(e.message); setBusy(false); }
   }
   return <section className="add-booking" aria-label="Add a booking"><h3>Add a booking</h3><p className="fine">Any open time within business hours is available here, including short-notice times customers can’t book online. The booking is confirmed right away, and the customer gets the usual confirmation.</p>
@@ -46,15 +49,18 @@ export default function AddBooking({ onSave, onCancel }) {
       <DatePicker label={plan ? 'Cleaning 1 date · Austin time' : 'Appointment date · Austin time'} dates={dates} loading={datesLoading} value={date} onChange={setDate}/>
       <TimePicker label={plan ? 'Cleaning 1 arrival time' : 'Available arrival times'} date={date} slots={slots} loading={slotsLoading} value={slot} onChange={setSlot}/>
       {plan && <><h4>Cleaning 2</h4><p className="fine">At least 60 days after the first cleaning. We’ve suggested about 6 months.</p>{date ? <><DatePicker label="Cleaning 2 date · Austin time" dates={dates2} loading={dates2Loading} value={date2} onChange={value => { setDate2(value); setDate2Chosen(true); }}/><TimePicker label="Cleaning 2 arrival time" date={date2} slots={slots2} loading={slots2Loading} value={slot2} onChange={setSlot2}/></> : <p role="status">Choose the first cleaning date to see options.</p>}</>}
+      {slots.find(s=>s.startsAt===slot)?.staff && <label>Available staff<BrandedSelect value={assignedTo} onChange={e=>setAssignedTo(e.target.value)}><option value="">Any available staff member</option>{slots.find(s=>s.startsAt===slot).staff.map(member=><option key={member.email} value={member.email}>{member.name}</option>)}</BrandedSelect></label>}
       <h4>Customer</h4>
-      <div className="field-grid"><label>Customer name<input name="name" required maxLength={160} autoComplete="off"/></label><label>Email address<input name="email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="off" maxLength={254}/></label><label>Phone number<PhoneInput name="phone" value={phone} onChange={e => setPhone(e.target.value)} autoComplete="off" maxLength={40}/></label>{email.trim() && phone.trim() && <label>Preferred contact<BrandedSelect name="contact" value={contact} onChange={e => setContact(e.target.value)}><option>Email</option><option>Phone</option></BrandedSelect></label>}</div>
+      <div className="field-grid"><label>Customer name<input name="name" required maxLength={160} autoComplete="off"/></label><label>Email address<input name="email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="off" maxLength={254}/></label><label>Phone number<PhoneInput name="phone" value={phone} onChange={e => setPhone(e.target.value)} autoComplete="off" maxLength={40}/></label>{<label>Preferred contact<BrandedSelect name="contact" value={contact} onChange={e => setContact(e.target.value)}><option disabled={!email.trim()}>Email</option><option disabled={!phone.trim()}>Text</option><option disabled={!phone.trim()}>Phone</option></BrandedSelect></label>}</div>
       <p className="fine">Enter an email, a phone number, or both.</p>
       <label>Street address<input name="address" required maxLength={160} autoComplete="off"/></label>
       <div className="field-grid"><label>City<input name="city" required defaultValue="Austin" maxLength={160} autoComplete="off"/></label><label>ZIP code<input name="zip" value={zip} onChange={e => setZip(e.target.value)} required pattern="[0-9]{5}" maxLength={5} inputMode="numeric" autoComplete="off"/></label><label>Gutter guards?<BrandedSelect name="guards"><option>Not sure</option><option>Yes</option><option>No</option></BrandedSelect></label></div>
       {outsideArea && <p className="fine" role="status">ZIP {zip} is outside the online service area. You can still add this booking.</p>}
       <label>Notes<textarea name="notes" rows={3} maxLength={2000} placeholder="Access, visible overflow, or specific concerns"/></label>
       {error && <p className="notice error" role="alert">{error}</p>}
-      <div className="form-actions"><button className="small-button" disabled={busy || !slot || (plan && !slot2)}>{busy ? 'Adding…' : plan ? 'Add both cleanings' : 'Add booking'}</button><button type="button" className="text-link" onClick={onCancel}>Cancel</button></div>
+      <button type="button" className="small-button" onClick={()=>{setPastBooking(!pastBooking);setRequestId(crypto.randomUUID());}}>{pastBooking?'Use upcoming booking instead':'Past Booking'}</button>
+      {pastBooking&&<section className="notice"><h4>What was the payment method?</h4><label>Payment received by<BrandedSelect name="paymentMethod" required value={paymentMethod} onChange={e=>{const form=e.target.form;setPaymentMethod(e.target.value);if(e.target.value)requestAnimationFrame(()=>form.requestSubmit());}}><option value="">Choose payment method</option>{paymentReceivedMethods.map(method=><option key={method}>{method}</option>)}</BrandedSelect></label><p>This records a completed, paid job. Seasonal plans must be recorded as separate single visits. The selected appointment slot will remain available. No upcoming-booking confirmation is sent.</p></section>}
+      <div className="form-actions"><button className="small-button" disabled={busy || !slot || (plan && !slot2) || (pastBooking&&(!paymentMethod||plan))}>{busy ? 'Adding…' : pastBooking?'Record completed booking':plan ? 'Add both cleanings' : 'Add booking'}</button><button type="button" className="text-link" onClick={onCancel}>Cancel</button></div>
     </fieldset></form>}
   </section>;
 }

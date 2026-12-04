@@ -200,7 +200,7 @@ async function handler(request, context) {
       const booking = await createBooking(await body(request), actor);
       try { await flushOutbox({ ids: [`${booking.reference}-confirmation-customer`, `${booking.reference}-confirmation-admin`], limit: 2 }); }
       catch { console.error('Confirmation processing deferred to outbox retry.'); }
-      return json({ ...booking, ...(booking.delivery === 'text' ? { textMessage: await bookingText(booking.reference, 'confirmation') } : {}) }, 201);
+      return json({ ...booking, ...(booking.status!=='completed' && booking.delivery === 'text' ? { textMessage: await bookingText(booking.reference, 'confirmation') } : {}) }, 201);
     }
     if (path[1] === 'bookings' && path.length === 3 && method === 'DELETE') return json(await deleteBooking(path[2],actor));
     if (path[1] === 'customers' && path.length === 3 && method === 'PUT') { const data = await body(request); delete data.create; await saveCustomer(path[2], data, actor); return json({ ok: true }); }
