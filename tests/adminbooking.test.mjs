@@ -96,14 +96,20 @@ test('unavailable staff are excluded and forged assignment is rejected',async()=
  assert.deepEqual(await bookings.availableSlots('gutter-cleaning',date,[],{admin:true}),[]);
  await db.collection('staffSchedules').deleteMany({});
 });
-test('Past Booking records completed payment atomically and releases the selected future slot',async()=>{
- const slot=await openSlot(25),input=details(slot.startsAt,{expectedPriceCents:await price(),pastBooking:true,paymentMethod:'Venmo',contact:'Phone',phone:'5125550188'});
+test('Past Booking records a completed, paid job at a past date and time',async()=>{
+ const start=DateTime.now().setZone('America/Chicago').minus({days:40}).set({hour:9,minute:0,second:0,millisecond:0});
+ const input=details(start.toUTC().toISO(),{expectedPriceCents:await price(),pastBooking:true,paymentMethod:'Venmo',contact:'Phone',phone:'5125550188'});
  const result=await bookings.createBooking(input,'staff@example.com');assert.equal(result.status,'completed');
- const saved=await db.collection('bookings').findOne({_id:input.requestId});assert.equal(saved.payment.method,'Venmo');assert.equal(saved.payment.amountCents,saved.invoice.totalCents);assert.equal(saved.contact,'Phone');assert.equal(saved.rescheduleTokenHash,undefined);
+ const saved=await db.collection('bookings').findOne({_id:input.requestId});
+ assert.equal(saved.startsAt.getTime(),start.toMillis());assert.equal(saved.occupiedUntil.getTime(),start.toMillis());assert.ok(saved.endsAt>saved.startsAt);assert.equal(saved.completedAt.getTime(),saved.endsAt.getTime());
+ assert.equal(saved.payment.method,'Venmo');assert.equal(saved.payment.amountCents,saved.invoice.totalCents);assert.equal(saved.rescheduleTokenHash,undefined);
  assert.equal(await db.collection('outbox').countDocuments({_id:{$in:[input.requestId+'-confirmation-admin',input.requestId+'-confirmation-customer']}}),0);
- const date=DateTime.fromISO(slot.startsAt).setZone('America/Chicago').toISODate();
- assert.ok((await bookings.availableSlots('gutter-cleaning',date,[],{admin:true})).some(s=>s.startsAt===slot.startsAt));
  await bookings.createBooking(input,'staff@example.com');assert.equal(await db.collection('bookings').countDocuments({_id:input.requestId}),1);
+});
+test('Past Booking rejects a future time and a missing time',async()=>{
+ const later=DateTime.now().plus({days:2}).toUTC().toISO();
+ await assert.rejects(bookings.createBooking(details(later,{expectedPriceCents:await price(),pastBooking:true,paymentMethod:'Cash or check'}),'staff@example.com'),/already happened/);
+ await assert.rejects(bookings.createBooking(details('',{expectedPriceCents:await price(),pastBooking:true,paymentMethod:'Cash or check'}),'staff@example.com'));
 });
 test('contact preference distinguishes text and phone and survives on each booking',async()=>{
  for(const [contact,days,delivery] of [['Text',26,'text'],['Phone',27,'phone'],['Email',28,'email']]){
