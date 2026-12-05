@@ -89,6 +89,10 @@ test('unavailable staff are excluded and forged assignment is rejected',async()=
  await db.collection('admins').insertMany([{_id:'off@example.com',name:'Off duty',enabled:true,role:'staff'},{_id:'on@example.com',name:'On duty',enabled:true,role:'staff'}]);
  const hours={enabled:true,weekly:everyDay,exceptions:[]};
  await db.collection('staffSchedules').insertMany([{_id:'off@example.com',...hours,enabled:false},{_id:'on@example.com',...hours}]);
+ const ids=(await db.collection('admins').find({enabled:true}).toArray()).map(a=>a._id);
+ // Members who never saved hours work business hours.
+ assert.deepEqual((await bookings.availableSlots('gutter-cleaning',date,[],{admin:true}))[0].staff.map(s=>s.email).sort(),ids.filter(id=>id!=='off@example.com').sort());
+ await db.collection('staffSchedules').insertMany(ids.filter(id=>!id.endsWith('@example.com')).map(id=>({_id:id,...hours,enabled:false})));
  const slots=await bookings.availableSlots('gutter-cleaning',date,[],{admin:true});
  assert.ok(slots.length);assert.deepEqual(slots[0].staff.map(s=>s.email),['on@example.com']);
  await assert.rejects(bookings.createBooking(details(slots[0].startsAt,{expectedPriceCents:await price(),assignedTo:'off@example.com'}),'staff@example.com'),/No available staff/);
