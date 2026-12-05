@@ -108,6 +108,9 @@ test('Past Booking records completed payment atomically and releases the selecte
  const date=DateTime.fromISO(slot.startsAt).setZone('America/Chicago').toISODate();
  assert.ok((await bookings.availableSlots('gutter-cleaning',date,[],{admin:true})).some(s=>s.startsAt===slot.startsAt));
  await bookings.createBooking(input,'staff@example.com');assert.equal(await db.collection('bookings').countDocuments({_id:input.requestId}),1);
+ // An owner can delete a past booking entered by mistake, payment and all.
+ assert.deepEqual((await bookings.deleteBooking(input.requestId,'owner@example.com')).deleted,[input.requestId]);
+ assert.equal(await db.collection('bookings').countDocuments({_id:input.requestId}),0);
 });
 test('contact preference distinguishes text and phone and survives on each booking',async()=>{
  for(const [contact,days,delivery] of [['Text',26,'text'],['Phone',27,'phone'],['Email',28,'email']]){
