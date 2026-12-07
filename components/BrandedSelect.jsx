@@ -2,7 +2,8 @@
 import {useEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 // Keep the native field for form submission and validation; present choices in our dialog.
-export default function BrandedSelect({children,onChange,value,defaultValue,disabled,...props}) {
+export default function BrandedSelect({children,onChange,onSelectionComplete,value,defaultValue,disabled,...props}) {
+ const pendingSelection=useRef(null);
  const field=useRef(null),trigger=useRef(null),dialog=useRef(null),id=useId();
  const [open,setOpen]=useState(false),[label,setLabel]=useState('Choose an option'),[options,setOptions]=useState([]),[selected,setSelected]=useState(''),[invalid,setInvalid]=useState(false);
  useEffect(()=>{
@@ -19,7 +20,16 @@ export default function BrandedSelect({children,onChange,value,defaultValue,disa
   (modal.querySelector('[aria-checked="true"]')||modal.querySelector('.choice-option:not(:disabled)')||modal.querySelector('button')).focus();
   return ()=>{modal.close();document.body.style.overflow=original;trigger.current?.focus();};
  },[open]);
+ // Submit-on-selection consumers must wait until the modal cleanup has restored
+ // focus and the controlled select value has committed, including on Safari.
+ useEffect(()=>{
+  if(open || pendingSelection.current===null)return;
+  const value=pendingSelection.current;
+  pendingSelection.current=null;
+  onSelectionComplete?.(value);
+ },[open,onSelectionComplete]);
  const pick=option=>{
+  pendingSelection.current=option.value;
   const select=field.current;select.value=option.value;
   select.dispatchEvent(new Event('change',{bubbles:true}));
   setSelected(select.value);setInvalid(false);setOpen(false);

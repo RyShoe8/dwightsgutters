@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {paymentReceivedMethods} from '../lib/paymentOptions.mjs';
 import BrandedSelect from './BrandedSelect';
 import DatePicker from './DatePicker';
@@ -10,8 +10,11 @@ import { addOnMinutes, defaultSecondDate, isPlan, minutesFor, money, priceFor, p
 // Owners and staff add a booking for a customer, such as one who called. Offers every open time
 // within business hours, including times online customers can't book (see adminSchedule).
 export default function AddBooking({ onSave, onCancel, team = [], actor }) {
+  const formRef = useRef(null);
+  const errorPanel = useRef(null);
   const [requestId,setRequestId] = useState(() => crypto.randomUUID());
   const [catalog, setCatalog] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(''); // '', 'add' or 'test'
+  useEffect(() => { if (error) errorPanel.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [error]);
   const [handlerEmail, setHandlerEmail] = useState(() => team.some(m => m.email === actor) ? actor : team[0]?.email || ''), [serviceId, setServiceId] = useState(''), [stories, setStories] = useState(storyOptions[0]), [addOnIds, setAddOnIds] = useState([]), [contact, setContact] = useState('Email'), [email, setEmail] = useState(''), [phone, setPhone] = useState(''), [zip, setZip] = useState('');
   const [pastBooking,setPastBooking]=useState(false),[paymentMethod,setPaymentMethod]=useState('');
 
@@ -36,8 +39,10 @@ export default function AddBooking({ onSave, onCancel, team = [], actor }) {
   function chooseService(id) { setServiceId(id); setDate2(''); setDate2Chosen(false); setSlot2(''); setAddOnIds(ids => ids.filter(a => catalog.addOns?.find(x => x._id === a)?.appliesTo.includes(id))); }
   async function submit(event) {
     event.preventDefault();
+    if (busy) return;
+    if (pastBooking && plan) { setError('Past bookings require a single-visit service. Record seasonal cleanings separately.'); return; }
+    if (!slot || (plan && !slot2)) { setError('Choose an appointment date and arrival time' + (plan ? ' for both cleanings.' : '.')); return; }
     if (!email.trim() && !phone.trim()) { setError('Enter an email address or a phone number.'); return; }
-    if (!slot) { setError('Choose an appointment date and arrival time first.'); return; }
     // The Test button books the same appointment at $0, so its invoice is $0 and is marked paid when sent.
     const test = !pastBooking && event.nativeEvent.submitter?.value === 'test';
     setBusy(test ? 'test' : 'add'); setError('');
@@ -46,7 +51,10 @@ export default function AddBooking({ onSave, onCancel, team = [], actor }) {
 
   }
   return <section className="add-booking" aria-label="Add a booking"><h3>Add a booking</h3><p className="fine">Any open time within business hours is available here, including short-notice times customers can’t book online. The booking is confirmed right away, and the customer gets the usual confirmation.</p>
-    {!catalog ? <p role="status">{error || 'Loading services…'}</p> : <form onSubmit={submit}><fieldset disabled={Boolean(busy)}>
+    {!catalog ? <p role="status">{error || 'Loading services…'}</p> : <form ref={formRef} onSubmit={submit} onInvalidCapture={e => {
+      const labels = { name: 'customer name', email: 'email address', address: 'street address', city: 'city', zip: 'five-digit ZIP code', paymentMethod: 'payment method' };
+      setError(`Please enter or select a valid ${labels[e.target.name] || 'value for every required field'}.`);
+    }}><fieldset disabled={Boolean(busy)}>
       <label>Service<BrandedSelect value={serviceId} onChange={e => chooseService(e.target.value)} required>{catalog.services.map(s => <option key={s._id} value={s._id}>{s.name} — {priceLabel(s, stories)}</option>)}</BrandedSelect></label>
       <label>Home height<BrandedSelect value={stories} onChange={e => setStories(e.target.value)} required>{storyOptions.map(o => <option key={o}>{o}</option>)}</BrandedSelect></label>
       {addOns.map(a => <label className="checkbox" key={a._id}><input type="checkbox" checked={addOnIds.includes(a._id)} onChange={e => setAddOnIds(ids => e.target.checked ? [...ids, a._id] : ids.filter(id => id !== a._id))}/><span>Add {a.name.toLowerCase()} — {priceLabel(a)}{plan ? ' (first cleaning)' : ''}</span></label>)}
@@ -64,9 +72,9 @@ export default function AddBooking({ onSave, onCancel, team = [], actor }) {
       {slot && (eligibleTeam||team).length > 0 && <label>Handled by<BrandedSelect value={handlerEmail} onChange={e => setHandlerEmail(e.target.value)}>{(eligibleTeam||team).map(m => <option key={m.email} value={m.email}>{m.name}</option>)}</BrandedSelect></label>}
       {team.length > 0 && <p className="fine">Their name goes on the customer’s confirmation email and text.</p>}
       <label>Notes<textarea name="notes" rows={3} maxLength={2000} placeholder="Access, visible overflow, or specific concerns"/></label>
-      {error && <p className="notice error" role="alert">{error}</p>}
+      {error && <p ref={errorPanel} className="notice error" role="alert">{error}</p>}
       <button type="button" className="small-button" onClick={()=>{setPastBooking(!pastBooking);setRequestId(crypto.randomUUID());}}>{pastBooking?'Use upcoming booking instead':'Past Booking'}</button>
-      {pastBooking&&<section className="notice"><h4>What was the payment method?</h4><label>Payment received by<BrandedSelect name="paymentMethod" required value={paymentMethod} onChange={e=>{const form=e.target.form;setPaymentMethod(e.target.value);if(!e.target.value)return;if(!slot){setError('Choose an appointment date and arrival time first, then pick the payment method.');return;}setError('');requestAnimationFrame(()=>form.requestSubmit());}}><option value="">Choose payment method</option>{paymentReceivedMethods.map(method=><option key={method}>{method}</option>)}</BrandedSelect></label><p>This records a completed, paid job. Seasonal plans must be recorded as separate single visits. The selected appointment slot will remain available. No upcoming-booking confirmation is sent.</p></section>}
+      {pastBooking&&<section className="notice"><h4>What was the payment method?</h4><label>Payment received by<BrandedSelect name="paymentMethod" required value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)} onSelectionComplete={value=>{if(!value)return;if(!slot){setError('Choose an appointment date and arrival time first, then pick the payment method.');return;}setError('');formRef.current?.requestSubmit();}}><option value="">Choose payment method</option>{paymentReceivedMethods.map(method=><option key={method}>{method}</option>)}</BrandedSelect></label><p>This records a completed, paid job. Seasonal plans must be recorded as separate single visits. The selected appointment slot will remain available. No upcoming-booking confirmation is sent.</p></section>}
       <div className="form-actions"><button className="small-button" value="add" disabled={(pastBooking&&(!paymentMethod||plan)) || Boolean(busy) || !slot || (plan && !slot2)}>{busy === 'add' ? 'Adding…' : pastBooking?'Record completed booking':plan ? 'Add both cleanings' : 'Add booking'}</button><button className="small-button test-button" value="test" disabled={pastBooking || Boolean(busy) || !slot || (plan && !slot2)} title="Books this time at $0 to try the full flow. Its $0 invoice can be sent any time and is marked paid automatically.">{busy === 'test' ? 'Adding test…' : 'Test'}</button><button type="button" className="text-link" onClick={onCancel}>Cancel</button></div>
       <p className="fine">Test books this time at $0 and sends the customer the usual confirmation. You can complete it any time; the $0 invoice is marked paid as soon as it’s sent. Test bookings can be deleted afterward.</p>
 
