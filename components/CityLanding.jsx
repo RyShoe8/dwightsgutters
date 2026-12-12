@@ -140,10 +140,12 @@ export function landingRoute(service) {
 export async function LandingHub({ service }) {
   const data = await siteData(), served = cities.filter(c => cityServed(c, data.enabledZips)), name = landingServices[service].name;
   const schema = { '@graph': [breadcrumbSchema([['Home', '/'], [name, `/${service}/`]]), { '@type': 'ItemList', name: `${name} service areas`, itemListElement: served.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: `${name} in ${c.name}, TX`, url: absolute(landingPath(service, c.slug)) })) }] };
+  const guideSlug = service === 'gutter-cleaning' ? 'gutter-cleaning-cost-austin-round-rock' : 'gutter-overflow-one-corner';
+  const guide = data.posts.find(post => post.slug === guideSlug);
   return <main id="main" className="landing">
     <JsonLd data={schema}/>
     <section className="page-intro"><div className="container"><p className="eyebrow">AUSTIN & SURROUNDING CITIES</p><h1>{name} near Austin, TX</h1><p className="lead">{service === 'gutter-cleaning' ? 'Veteran-owned gutter cleaning for one- and two-story homes across the Austin area. Pick your city for local pricing, ZIP codes, and online booking.' : 'Hourly gutter repair for sagging, leaking, and loose gutters across the Austin area. Pick your city for local details and online booking.'}</p><div className="actions"><a className="button" href={`/book/?service=${encodeURIComponent(landingServices[service].bookingName).replace(/%20/g, '+')}`}>Book online</a><a className="text-link" href={businessPhoneHref}>Call or text {businessPhone}</a></div></div></section>
-    <section className="section container"><ul className="city-grid">{served.map(c => <li key={c.slug}><a href={landingPath(service, c.slug)}><strong>{c.name}</strong><span>{c.county} · {c.zips.length} ZIP code{c.zips.length === 1 ? '' : 's'}</span></a></li>)}</ul>
+    <section className="section container">{guide && <p><a className="text-link" href={`/blog/${guide.slug}/`}>{guide.title}</a></p>}<ul className="city-grid">{served.map(c => <li key={c.slug}><a href={landingPath(service, c.slug)}><strong>{c.name}</strong><span>{c.county} · {c.zips.length} ZIP code{c.zips.length === 1 ? '' : 's'}</span></a></li>)}</ul>
       <p className="fine">Don’t see your city? <a href="/contact/">Contact Dwight</a> to ask about coverage.</p></section>
   </main>;
 }

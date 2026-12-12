@@ -18,7 +18,7 @@ export async function generateMetadata({ params }) {
   const { slug } = await params, post = await getPost(slug);
   if (!post) return { title: 'Post not found | Dwight’s Gutters', robots: { index: false } };
   return pageMetadata({ title: `${post.title} | Dwight’s Gutters`, description: post.excerpt, path: `/blog/${post.slug}/`, feed: true,
-    image: { url: coverSrc(post), alt: coverAlt(post) },
+    image: { url: coverSrc(post) || '/assets/gutter-cleaning-1536.webp', alt: coverAlt(post) },
     article: { publishedTime: new Date(post.publishedAt).toISOString(), modifiedTime: new Date(post.updatedAt).toISOString() } });
 }
 export default async function Page({ params }) {
@@ -28,9 +28,9 @@ export default async function Page({ params }) {
   const path = `/blog/${post.slug}/`;
   const updated = new Date(post.updatedAt) - new Date(post.publishedAt) > 86400000;
   const schema = { '@graph': [
-    { '@type': 'BlogPosting', '@id': `${absolute(path)}#post`, headline: post.title, description: post.excerpt, image: absolute(coverSrc(post)), url: absolute(path), mainEntityOfPage: absolute(path),
+    { '@type': 'BlogPosting', '@id': `${absolute(path)}#post`, headline: post.title, description: post.excerpt, image: absolute(coverSrc(post) || '/assets/gutter-cleaning-1536.webp'), url: absolute(path), mainEntityOfPage: absolute(path),
       datePublished: new Date(post.publishedAt).toISOString(), dateModified: new Date(post.updatedAt).toISOString(),
-      author: { '@id': `${siteUrl}/#business` }, publisher: { '@id': `${siteUrl}/#business` }, isPartOf: { '@id': `${siteUrl}/blog/#blog` } },
+      author: { '@id': `${siteUrl}/#business`, name: 'Dwight’s Gutters', url: absolute('/about/') }, publisher: { '@id': `${siteUrl}/#business` }, isPartOf: { '@id': `${siteUrl}/blog/#blog` } },
     breadcrumbSchema([['Home', '/'], ['Blog', '/blog/'], [post.title, path]]),
   ] };
   return <main id="main" className="blog-page post-page">
@@ -38,6 +38,7 @@ export default async function Page({ params }) {
     <header className="post-hero"><div className="container post-narrow">
       <nav className="breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a> / <a href="/blog/">Blog</a> / <span>{post.title}</span></nav>
       <p className="eyebrow"><time dateTime={new Date(post.publishedAt).toISOString()}>{postDate(post.publishedAt).toUpperCase()}</time><span aria-hidden="true">·</span>{post.readingMinutes} MIN READ</p>
+      <p>By <a href="/about/">Dwight’s Gutters</a></p>
       <h1>{post.title}</h1>
       {post.description && <p className="lead">{post.description}</p>}
       {updated && <p className="post-updated">Updated <time dateTime={new Date(post.updatedAt).toISOString()}>{postDate(post.updatedAt)}</time></p>}

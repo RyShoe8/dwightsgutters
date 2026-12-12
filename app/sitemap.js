@@ -1,7 +1,7 @@
 import { siteData } from '../lib/siteData.mjs';
 import { sitemapEntries } from '../lib/seo.mjs';
-// Rebuilt hourly, and immediately when Dwight changes coverage in admin.
-export const revalidate = 3600;
+// Read the current published URLs on each sitemap request.
+export const dynamic = 'force-dynamic';
 export default async function sitemap() {
   return sitemapEntries(await siteData());
 }
